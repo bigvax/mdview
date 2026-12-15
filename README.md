@@ -1,5 +1,7 @@
 # mdview для far2l
 
+![Скриншот mdview в far2l](doc/ss.png)
+
 Нативный C-плагин (`mdview.far-plug-wide`) для просмотра Markdown в `far2l` без Lua, Colorer и внешних `.hrc`-схем. Рендерит разметку в отдельный буфер и сам раскрашивает все блочные и строчные элементы через `ECTL_ADDTRUECOLOR`.
 
 Текущая версия: **1.0**.
