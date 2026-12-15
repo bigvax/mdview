@@ -863,8 +863,20 @@ enum {
     CODE_LANG_SHELL,
     CODE_LANG_PHP,
     CODE_LANG_JSON,
-    CODE_LANG_JS
+    CODE_LANG_JS,
+    CODE_LANG_PY,
+    CODE_LANG_C,
+    CODE_LANG_SQL,
+    CODE_LANG_INI
 };
+
+static uint8_t g_code_body = 0x0B;
+static uint8_t g_code_str  = 0x0A;
+static uint8_t g_code_cmt  = 0x03;
+static uint8_t g_code_flag = 0x0E;
+static uint8_t g_code_kw   = 0x0F;
+static uint8_t g_code_var  = 0x0D;
+static uint8_t g_code_op   = 0x0C;
 
 static int detect_fence_lang(const char *s, size_t len) {
     while (len > 0 && isspace((unsigned char)*s)) { s++; len--; }
@@ -884,6 +896,20 @@ static int detect_fence_lang(const char *s, size_t len) {
         (w == 10 && strncasecmp(s, "javascript", 10) == 0) ||
         (w == 2 && strncasecmp(s, "ts", 2) == 0) ||
         (w == 10 && strncasecmp(s, "typescript", 10) == 0)) return CODE_LANG_JS;
+    if ((w == 6 && strncasecmp(s, "python", 6) == 0) ||
+        (w == 2 && strncasecmp(s, "py", 2) == 0)) return CODE_LANG_PY;
+    if ((w == 1 && strncasecmp(s, "c", 1) == 0) ||
+        (w == 1 && strncasecmp(s, "h", 1) == 0) ||
+        (w == 3 && strncasecmp(s, "cpp", 3) == 0) ||
+        (w == 3 && strncasecmp(s, "hpp", 3) == 0) ||
+        (w == 2 && strncasecmp(s, "cc", 2) == 0) ||
+        (w == 3 && strncasecmp(s, "cxx", 3) == 0)) return CODE_LANG_C;
+    if (w == 3 && strncasecmp(s, "sql", 3) == 0) return CODE_LANG_SQL;
+    if ((w == 3 && strncasecmp(s, "ini", 3) == 0) ||
+        (w == 4 && strncasecmp(s, "conf", 4) == 0) ||
+        (w == 4 && strncasecmp(s, "toml", 4) == 0) ||
+        (w == 4 && strncasecmp(s, "yaml", 4) == 0) ||
+        (w == 3 && strncasecmp(s, "yml", 3) == 0)) return CODE_LANG_INI;
     return CODE_LANG_OTHER;
 }
 
@@ -908,9 +934,7 @@ static int is_code_keyword(const char *w, size_t len, int lang) {
         "try", "catch", "finally", "throw", "echo", "true", "false",
         "null", NULL
     };
-    static const char *const KW_JSON[] = {
-        "true", "false", "null", NULL
-    };
+    static const char *const KW_JSON[] = { "true", "false", "null", NULL };
     static const char *const KW_JS[] = {
         "const", "let", "var", "function", "return", "if", "else",
         "switch", "case", "default", "for", "of", "in", "while", "do",
@@ -918,17 +942,42 @@ static int is_code_keyword(const char *w, size_t len, int lang) {
         "class", "extends", "import", "export", "from", "async", "await",
         "typeof", "instanceof", "true", "false", "null", "undefined", NULL
     };
+    static const char *const KW_PY[] = {
+        "def", "class", "return", "yield", "if", "elif", "else", "for",
+        "while", "in", "not", "and", "or", "is", "import", "from", "as",
+        "with", "try", "except", "finally", "raise", "pass", "break",
+        "continue", "lambda", "async", "await", "True", "False", "None", NULL
+    };
+    static const char *const KW_C[] = {
+        "if", "else", "for", "while", "do", "switch", "case", "default",
+        "break", "continue", "return", "goto", "sizeof", "typedef",
+        "struct", "union", "enum", "static", "extern", "const", "volatile",
+        "inline", "void", "char", "short", "int", "long", "float", "double",
+        "signed", "unsigned", "size_t", "ssize_t", "uint8_t", "uint16_t",
+        "uint32_t", "uint64_t", "bool", "true", "false", "NULL", "class",
+        "namespace", "template", "typename", "public", "private", "protected", NULL
+    };
+    static const char *const KW_SQL[] = {
+        "select", "from", "where", "and", "or", "not", "in", "is", "null",
+        "insert", "into", "values", "update", "set", "delete", "create",
+        "alter", "drop", "table", "index", "view", "join", "inner", "left",
+        "right", "full", "on", "as", "group", "by", "having", "order",
+        "asc", "desc", "limit", "offset", "distinct", "union", "all",
+        "case", "when", "then", "else", "end", "true", "false", NULL
+    };
     const char *const *list = NULL;
     if (lang == CODE_LANG_SHELL) list = KW_SHELL;
     else if (lang == CODE_LANG_PHP) list = KW_PHP;
     else if (lang == CODE_LANG_JSON) list = KW_JSON;
     else if (lang == CODE_LANG_JS) list = KW_JS;
+    else if (lang == CODE_LANG_PY) list = KW_PY;
+    else if (lang == CODE_LANG_C) list = KW_C;
+    else if (lang == CODE_LANG_SQL) list = KW_SQL;
     if (!list) return 0;
+    int ci_match = (lang == CODE_LANG_PHP || lang == CODE_LANG_SHELL || lang == CODE_LANG_SQL);
     for (size_t i = 0; list[i]; i++) {
         if (strlen(list[i]) == len &&
-            ((lang == CODE_LANG_PHP || lang == CODE_LANG_SHELL)
-                 ? strncasecmp(list[i], w, len) == 0
-                 : memcmp(list[i], w, len) == 0)) {
+            (ci_match ? strncasecmp(list[i], w, len) == 0 : memcmp(list[i], w, len) == 0)) {
             return 1;
         }
     }
@@ -936,13 +985,8 @@ static int is_code_keyword(const char *w, size_t len, int lang) {
 }
 
 static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
-    const uint8_t c_body = 0x0B; /* #00FFFF на #000000 */
-    const uint8_t c_str  = 0x0A; /* #00FF00 на #000000 */
-    const uint8_t c_cmt  = 0x03; /* #00A0A0 на #000000 */
-    const uint8_t c_flag = 0x0E; /* #FFFF00 на #000000 */
-    const uint8_t c_kw   = 0x0F; /* #FFFFFF на #000000 */
-    const uint8_t c_var  = 0x0D; /* #FF00FF на #000000 */
-    const uint8_t c_op   = 0x0C; /* #FF0000 на #000000 */
+    const uint8_t c_body = g_code_body, c_str = g_code_str, c_cmt = g_code_cmt;
+    const uint8_t c_flag = g_code_flag, c_kw = g_code_kw, c_var = g_code_var, c_op = g_code_op;
     const char *t = ln->utf8;
     int total = str_chars(t, strlen(t));
     if (total <= 0) return;
@@ -950,75 +994,85 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
         line_push_span(ln, 0, total - 1, c_body);
         return;
     }
-
     size_t bi = 0;
-    int ci = 0;
-    int expect_cmd = (lang == CODE_LANG_SHELL);
+    int ci = 0, expect_cmd = (lang == CODE_LANG_SHELL), at_start = 1;
     while (bi < raw_len) {
         char c = t[bi];
-        if (((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP) && c == '#' &&
-             (bi == 0 || isspace((unsigned char)t[bi - 1]))) ||
-            ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS || lang == CODE_LANG_JSON) &&
-             c == '/' && bi + 1 < raw_len && t[bi + 1] == '/')) {
+        if (at_start && lang == CODE_LANG_C && c == 0x23) {
+            size_t j = bi + 1;
+            while (j < raw_len && isspace((unsigned char)t[j])) j++;
+            while (j < raw_len && is_ident_ch((unsigned char)t[j])) j++;
+            int cnt = str_chars(t + bi, j - bi);
+            line_push_span(ln, ci, ci + cnt - 1, c_flag);
+            ci += cnt; bi = j; at_start = 0; continue;
+        }
+        if (at_start && lang == CODE_LANG_INI && c == 0x5B) {
+            size_t j = bi + 1;
+            while (j < raw_len && t[j] != 0x5D) j++;
+            if (j < raw_len) j++;
+            int cnt = str_chars(t + bi, j - bi);
+            line_push_span(ln, ci, ci + cnt - 1, c_flag);
+            ci += cnt; bi = j; at_start = 0; continue;
+        }
+        if (at_start && lang == CODE_LANG_INI && (isalpha((unsigned char)c) || c == '_')) {
+            size_t j = bi + 1;
+            while (j < raw_len && (is_ident_ch((unsigned char)t[j]) || t[j] == '-' || t[j] == '.')) j++;
+            size_t k = j;
+            while (k < raw_len && isspace((unsigned char)t[k])) k++;
+            if (k < raw_len && (t[k] == '=' || t[k] == ':')) {
+                int cnt = str_chars(t + bi, j - bi);
+                line_push_span(ln, ci, ci + cnt - 1, c_var);
+                ci += cnt; bi = j; at_start = 0; continue;
+            }
+        }
+        if (!isspace((unsigned char)c)) at_start = 0;
+        int hash_c = ((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP ||
+                       lang == CODE_LANG_PY || lang == CODE_LANG_INI) &&
+                      c == 0x23 && (bi == 0 || isspace((unsigned char)t[bi - 1])));
+        int semi_c = (lang == CODE_LANG_INI && c == ';' && (bi == 0 || isspace((unsigned char)t[bi - 1])));
+        int slash_c = ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS ||
+                        lang == CODE_LANG_JSON || lang == CODE_LANG_C) &&
+                       c == '/' && bi + 1 < raw_len && t[bi + 1] == '/');
+        int dash_c = (lang == CODE_LANG_SQL && c == '-' && bi + 1 < raw_len && t[bi + 1] == '-');
+        if (hash_c || semi_c || slash_c || dash_c) {
             int rem = str_chars(t + bi, raw_len - bi);
             line_push_span(ln, ci, ci + rem - 1, c_cmt);
-            ci += rem;
-            bi = raw_len;
-            break;
+            ci += rem; bi = raw_len; break;
         }
-        if ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS) &&
+        if ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS ||
+             lang == CODE_LANG_C || lang == CODE_LANG_SQL) &&
             c == '/' && bi + 1 < raw_len && t[bi + 1] == '*') {
             size_t j = bi + 2;
             while (j + 1 < raw_len && !(t[j] == '*' && t[j + 1] == '/')) j++;
             size_t end_b = (j + 1 < raw_len) ? j + 2 : raw_len;
             int cnt = str_chars(t + bi, end_b - bi);
             line_push_span(ln, ci, ci + cnt - 1, c_cmt);
-            ci += cnt;
-            bi = end_b;
-            continue;
+            ci += cnt; bi = end_b; continue;
         }
         if (c == 0x22 || (c == 0x27 && lang != CODE_LANG_JSON)) {
             char q = c;
             size_t j = bi + 1;
             while (j < raw_len) {
-                if (t[j] == '\\' && j + 1 < raw_len) {
-                    j += 2;
-                    continue;
-                }
-                if (t[j] == q) {
-                    j++;
-                    break;
-                }
+                if (t[j] == 0x5C && j + 1 < raw_len) { j += 2; continue; }
+                if (t[j] == q) { j++; break; }
                 j++;
             }
             int cnt = str_chars(t + bi, j - bi);
-            uint8_t sa = c_str;
-            if (lang == CODE_LANG_JSON && j - bi >= 4 && t[bi + 1] == '-') {
-                sa = c_flag;
-            }
+            uint8_t sa = (lang == CODE_LANG_JSON && j - bi >= 4 && t[bi + 1] == '-') ? c_flag : c_str;
             line_push_span(ln, ci, ci + cnt - 1, sa);
-            ci += cnt;
-            bi = j;
-            expect_cmd = 0;
-            continue;
+            ci += cnt; bi = j; expect_cmd = 0; continue;
         }
         if (lang == CODE_LANG_SHELL && c == '$') {
             size_t j = bi + 1;
             if (j < raw_len && t[j] == '{') {
                 while (j < raw_len && t[j] != '}') j++;
                 if (j < raw_len) j++;
-            } else if (j < raw_len && strchr("?#@*!$-0123456789", t[j])) {
-                j++;
-            } else {
-                while (j < raw_len && is_ident_ch((unsigned char)t[j])) j++;
-            }
+            } else if (j < raw_len && strchr("?#@*!$-0123456789", t[j])) j++;
+            else while (j < raw_len && is_ident_ch((unsigned char)t[j])) j++;
             if (j > bi + 1) {
                 int cnt = str_chars(t + bi, j - bi);
                 line_push_span(ln, ci, ci + cnt - 1, c_var);
-                ci += cnt;
-                bi = j;
-                expect_cmd = 0;
-                continue;
+                ci += cnt; bi = j; expect_cmd = 0; continue;
             }
         }
         if (lang == CODE_LANG_SHELL && (c == '|' || c == '&' || c == ';' || c == '>' || c == '<')) {
@@ -1026,47 +1080,34 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
             if (j < raw_len && t[j] == c && (c == '|' || c == '&' || c == '>')) j++;
             int cnt = (int)(j - bi);
             line_push_span(ln, ci, ci + cnt - 1, c_op);
-            ci += cnt;
-            bi = j;
+            ci += cnt; bi = j;
             if (c == '|' || c == '&' || c == ';') expect_cmd = 1;
             continue;
         }
         if ((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP) && c == '-' &&
             (bi == 0 || isspace((unsigned char)t[bi - 1])) &&
-            bi + 1 < raw_len &&
-            (t[bi + 1] == '-' || isalnum((unsigned char)t[bi + 1]))) {
+            bi + 1 < raw_len && (t[bi + 1] == '-' || isalnum((unsigned char)t[bi + 1]))) {
             size_t j = bi + 1;
-            while (j < raw_len && (isalnum((unsigned char)t[j]) || t[j] == '-' || t[j] == '_')) {
-                j++;
-            }
+            while (j < raw_len && (is_ident_ch((unsigned char)t[j]) || t[j] == '-')) j++;
             int cnt = str_chars(t + bi, j - bi);
             line_push_span(ln, ci, ci + cnt - 1, c_flag);
-            ci += cnt;
-            bi = j;
-            continue;
+            ci += cnt; bi = j; continue;
         }
         if (lang == CODE_LANG_SHELL && expect_cmd && !isspace((unsigned char)c)) {
             size_t j = bi;
             while (j < raw_len && !isspace((unsigned char)t[j]) &&
-                   !strchr("|&;><\"'$=", t[j])) {
-                j++;
-            }
+                   !strchr("|&;><$=", t[j]) && t[j] != 0x22 && t[j] != 0x27) j++;
             if (j < raw_len && t[j] == '=') {
                 int cnt = str_chars(t + bi, j - bi);
                 line_push_span(ln, ci, ci + cnt - 1, c_var);
                 line_push_span(ln, ci + cnt, ci + cnt, c_op);
-                ci += cnt + 1;
-                bi = j + 1;
-                continue;
+                ci += cnt + 1; bi = j + 1; continue;
             }
             if (j > bi) {
                 int cnt = str_chars(t + bi, j - bi);
                 uint8_t ca = is_code_keyword(t + bi, j - bi, lang) ? c_kw : c_flag;
                 line_push_span(ln, ci, ci + cnt - 1, ca);
-                ci += cnt;
-                bi = j;
-                expect_cmd = 0;
-                continue;
+                ci += cnt; bi = j; expect_cmd = 0; continue;
             }
         }
         if ((isalpha((unsigned char)c) || c == '_') &&
@@ -1075,11 +1116,8 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
             while (j < raw_len && is_ident_ch((unsigned char)t[j])) j++;
             if (j == raw_len || t[j] != '-') {
                 int cnt = (int)(j - bi);
-                uint8_t wa = is_code_keyword(t + bi, j - bi, lang) ? c_kw : c_body;
-                line_push_span(ln, ci, ci + cnt - 1, wa);
-                ci += cnt;
-                bi = j;
-                continue;
+                line_push_span(ln, ci, ci + cnt - 1, is_code_keyword(t + bi, j - bi, lang) ? c_kw : c_body);
+                ci += cnt; bi = j; continue;
             }
         }
         uint32_t cp = 0;
@@ -1087,9 +1125,7 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
         line_push_span(ln, ci, ci, c_body);
         ci++;
     }
-    if (ci < total) {
-        line_push_span(ln, ci, total - 1, c_body);
-    }
+    if (ci < total) line_push_span(ln, ci, total - 1, c_body);
 }
 
 unsigned char g_md_fg_rgb[16][3];
@@ -1130,6 +1166,8 @@ static int parse_rgb_token(const char **pp, unsigned char out[3]) {
 static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     memcpy(g_md_fg_rgb, DEF_FG_RGB, sizeof(g_md_fg_rgb));
     memcpy(g_md_bg_rgb, DEF_BG_RGB, sizeof(g_md_bg_rgb));
+    g_code_body = 0x0B; g_code_str = 0x0A; g_code_cmt = 0x03;
+    g_code_flag = 0x0E; g_code_kw  = 0x0F; g_code_var = 0x0D; g_code_op = 0x0C;
 
     char path[1024];
     const char *xdg = getenv("XDG_CONFIG_HOME");
@@ -1179,6 +1217,13 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
             else if (strcasecmp(k, "th") == 0) slot = &pal->th;
             else if (strcasecmp(k, "pipe") == 0) slot = &pal->pipe;
             else if (strcasecmp(k, "frame") == 0) slot = &pal->frame;
+            else if (strcasecmp(k, "code_op") == 0) slot = &g_code_op;
+            else if (strcasecmp(k, "code_var") == 0) slot = &g_code_var;
+            else if (strcasecmp(k, "code_kw") == 0) slot = &g_code_kw;
+            else if (strcasecmp(k, "code_flag") == 0) slot = &g_code_flag;
+            else if (strcasecmp(k, "code_cmt") == 0) slot = &g_code_cmt;
+            else if (strcasecmp(k, "code_str") == 0) slot = &g_code_str;
+            else if (strcasecmp(k, "code_body") == 0) slot = &g_code_body;
             else if (strcasecmp(k, "strong") == 0) fg_idx = &pal->strong;
             else if (strcasecmp(k, "em") == 0) fg_idx = &pal->em;
             else if (strcasecmp(k, "link") == 0) fg_idx = &pal->link;
@@ -1220,6 +1265,13 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
         else if (strcasecmp(k, "th") == 0) pal->th = b;
         else if (strcasecmp(k, "pipe") == 0) pal->pipe = b;
         else if (strcasecmp(k, "frame") == 0) pal->frame = b;
+        else if (strcasecmp(k, "code_op") == 0) g_code_op = b;
+        else if (strcasecmp(k, "code_var") == 0) g_code_var = b;
+        else if (strcasecmp(k, "code_kw") == 0) g_code_kw = b;
+        else if (strcasecmp(k, "code_flag") == 0) g_code_flag = b;
+        else if (strcasecmp(k, "code_cmt") == 0) g_code_cmt = b;
+        else if (strcasecmp(k, "code_str") == 0) g_code_str = b;
+        else if (strcasecmp(k, "code_body") == 0) g_code_body = b;
     }
     fclose(fp);
 }
@@ -1233,8 +1285,8 @@ int md_render_doc(const char *const *src_lines,
     memset(out, 0, sizeof(*out));
     if (width < 40) width = 40;
     static const uint8_t DEF_HEADS[3][6] = {
-        [MD_THEME_BLUE]  = { 0x3F, 0x5F, 0x2F, 0x60, 0x4F, 0x8F },
-        [MD_THEME_BLACK] = { 0x3F, 0x5F, 0x2F, 0x60, 0x4F, 0x8F },
+        [MD_THEME_BLUE]  = { 0x3F, 0x2F, 0x6F, 0x4F, 0x8F, 0x5F },
+        [MD_THEME_BLACK] = { 0x3F, 0x2F, 0x6F, 0x4F, 0x8F, 0x5F },
         [MD_THEME_WHITE] = { 0x1F, 0x3F, 0x2F, 0x60, 0x4F, 0x70 },
     };
     Palette pal_val = PALETTES[theme];
