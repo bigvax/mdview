@@ -1,0 +1,1188 @@
+#define _XOPEN_SOURCE 700
+#include "md_render.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <wchar.h>
+
+typedef struct Palette {
+    uint8_t bg;
+    uint8_t strong;
+    uint8_t em;
+    uint8_t link;
+    uint8_t url;
+    uint8_t strike;
+    uint8_t dim;
+    uint8_t task;
+    uint8_t done;
+    uint8_t code;
+    uint8_t h1;
+    uint8_t h2;
+    uint8_t h3;
+    uint8_t h4;
+    uint8_t h2_bg;
+    uint8_t th;
+    uint8_t pipe;
+    uint8_t frame;
+    uint8_t alert[5];
+    uint8_t comment;
+} Palette;
+
+static const Palette PALETTES[3] = {
+    [MD_THEME_BLUE] = {
+        .bg = 0x1, .strong = 0xF, .em = 0xE, .link = 0xA, .url = 0x3,
+        .strike = 0x8, .dim = 0x7, .task = 0xE, .done = 0xA,
+        .code = 0x0B, .h1 = 0x3F, .h2 = 0x1E, .h3 = 0x1F, .h4 = 0x1B,
+        .h2_bg = 0x1, .th = 0x30, .pipe = 0x31, .frame = 0x13,
+        .alert = { 0x1B, 0x1A, 0x1D, 0x1E, 0x1C }, .comment = 0x17,
+    },
+    [MD_THEME_BLACK] = {
+        .bg = 0x0, .strong = 0xF, .em = 0xD, .link = 0xA, .url = 0x3,
+        .strike = 0x8, .dim = 0x8, .task = 0xE, .done = 0x2,
+        .code = 0x1E, .h1 = 0xB0, .h2 = 0x3F, .h3 = 0x0E, .h4 = 0x0F,
+        .h2_bg = 0x3, .th = 0x1F, .pipe = 0x17, .frame = 0x08,
+        .alert = { 0x0B, 0x0A, 0x0D, 0x0E, 0x0C }, .comment = 0x08,
+    },
+    [MD_THEME_WHITE] = {
+        .bg = 0xF, .strong = 0x0, .em = 0x5, .link = 0x2, .url = 0x3,
+        .strike = 0x7, .dim = 0x7, .task = 0x6, .done = 0x2,
+        .code = 0x71, .h1 = 0x1F, .h2 = 0x3F, .h3 = 0xF1, .h4 = 0xF0,
+        .h2_bg = 0x3, .th = 0x70, .pipe = 0x78, .frame = 0xF8,
+        .alert = { 0xF1, 0xF2, 0xF5, 0xF6, 0xF4 }, .comment = 0xF7,
+    },
+};
+
+typedef struct Labels {
+    const char *image;
+    const char *alert[5];
+} Labels;
+
+static const Labels LABELS[3] = {
+    [MD_LANG_EN] = { "image", { "Note", "Tip", "Important", "Warning", "Caution" } },
+    [MD_LANG_RU] = { "изображение", { "Примечание", "Совет", "Важно", "Предупреждение", "Осторожно" } },
+    [MD_LANG_PL] = { "obraz", { "Notatka", "Wskazówka", "Ważne", "Ostrzeżenie", "Uwaga!" } },
+};
+
+MdLang md_detect_lang(void) {
+    const char *env = getenv("MDPREVIEW_LANG");
+    if (env && *env) {
+        if (strcasecmp(env, "ru") == 0) return MD_LANG_RU;
+        if (strcasecmp(env, "pl") == 0) return MD_LANG_PL;
+        if (strcasecmp(env, "en") == 0) return MD_LANG_EN;
+    }
+    const char *loc = getenv("LC_ALL");
+    if (!loc || !*loc) loc = getenv("LC_MESSAGES");
+    if (!loc || !*loc) loc = getenv("LANG");
+    if (loc) {
+        if (strncasecmp(loc, "ru", 2) == 0) return MD_LANG_RU;
+        if (strncasecmp(loc, "pl", 2) == 0) return MD_LANG_PL;
+    }
+    return MD_LANG_EN;
+}
+
+MdTheme md_detect_theme(void) {
+    const char *env = getenv("MDPREVIEW_THEME");
+    if (env && *env) {
+        if (strcasecmp(env, "black") == 0) return MD_THEME_BLACK;
+        if (strcasecmp(env, "white") == 0) return MD_THEME_WHITE;
+    }
+    return MD_THEME_BLUE;
+}
+
+typedef struct Buf {
+    char *data;
+    size_t len;
+    size_t cap;
+} Buf;
+
+static int buf_reserve(Buf *b, size_t extra) {
+    if (b->len + extra + 1 <= b->cap) return 0;
+    size_t ncap = b->cap ? b->cap * 2 : 128;
+    while (ncap < b->len + extra + 1) ncap *= 2;
+    char *p = realloc(b->data, ncap);
+    if (!p) return -1;
+    b->data = p;
+    b->cap = ncap;
+    return 0;
+}
+
+static int buf_put(Buf *b, const char *s, size_t n) {
+    if (buf_reserve(b, n) != 0) return -1;
+    if (n > 0) memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return 0;
+}
+
+static int buf_puts(Buf *b, const char *s) {
+    return buf_put(b, s, strlen(s));
+}
+
+static int buf_putc(Buf *b, char c) {
+    return buf_put(b, &c, 1);
+}
+
+static int buf_put_rep(Buf *b, const char *s, int count) {
+    size_t slen = strlen(s);
+    for (int i = 0; i < count; i++) {
+        if (buf_put(b, s, slen) != 0) return -1;
+    }
+    return 0;
+}
+
+static void buf_free(Buf *b) {
+    free(b->data);
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
+}
+
+static size_t utf8_next(const char *s, size_t len, uint32_t *cp) {
+    if (len == 0) {
+        *cp = 0;
+        return 0;
+    }
+    unsigned char b0 = (unsigned char)s[0];
+    if (b0 < 0x80) {
+        *cp = b0;
+        return 1;
+    }
+    if ((b0 & 0xE0) == 0xC0 && len >= 2 && ((unsigned char)s[1] & 0xC0) == 0x80) {
+        *cp = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(s[1] & 0x3F);
+        return 2;
+    }
+    if ((b0 & 0xF0) == 0xE0 && len >= 3 &&
+        ((unsigned char)s[1] & 0xC0) == 0x80 && ((unsigned char)s[2] & 0xC0) == 0x80) {
+        *cp = ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(s[1] & 0x3F) << 6) |
+              (uint32_t)(s[2] & 0x3F);
+        return 3;
+    }
+    if ((b0 & 0xF8) == 0xF0 && len >= 4 &&
+        ((unsigned char)s[1] & 0xC0) == 0x80 && ((unsigned char)s[2] & 0xC0) == 0x80 &&
+        ((unsigned char)s[3] & 0xC0) == 0x80) {
+        *cp = ((uint32_t)(b0 & 0x07) << 18) | ((uint32_t)(s[1] & 0x3F) << 12) |
+              ((uint32_t)(s[2] & 0x3F) << 6) | (uint32_t)(s[3] & 0x3F);
+        return 4;
+    }
+    *cp = b0;
+    return 1;
+}
+
+static int buf_put_utf8(Buf *b, uint32_t cp) {
+    char tmp[4];
+    size_t n = 0;
+    if (cp < 0x80) {
+        tmp[n++] = (char)cp;
+    } else if (cp < 0x800) {
+        tmp[n++] = (char)(0xC0 | (cp >> 6));
+        tmp[n++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        tmp[n++] = (char)(0xE0 | (cp >> 12));
+        tmp[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        tmp[n++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+        tmp[n++] = (char)(0xF0 | (cp >> 18));
+        tmp[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        tmp[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        tmp[n++] = (char)(0x80 | (cp & 0x3F));
+    }
+    return buf_put(b, tmp, n);
+}
+
+static int cp_width(uint32_t cp) {
+    if (cp == 0xFE0F || cp == 0x200B || cp == 0x200D || (cp >= 0x300 && cp <= 0x36F)) {
+        return 0;
+    }
+    int w = wcwidth((wchar_t)cp);
+    return w < 0 ? 1 : w;
+}
+
+static int str_dwidth(const char *s, size_t len) {
+    int w = 0;
+    size_t i = 0;
+    while (i < len) {
+        uint32_t cp = 0;
+        i += utf8_next(s + i, len - i, &cp);
+        w += cp_width(cp);
+    }
+    return w;
+}
+
+static int str_chars(const char *s, size_t len) {
+    int n = 0;
+    size_t i = 0;
+    while (i < len) {
+        uint32_t cp = 0;
+        i += utf8_next(s + i, len - i, &cp);
+        n++;
+    }
+    return n;
+}
+enum {
+    ST_PLAIN = 0,
+    ST_STRONG,
+    ST_EM,
+    ST_CODE,
+    ST_LINK,
+    ST_URL,
+    ST_STRIKE,
+    ST_DIM,
+    ST_TASK,
+    ST_DONE,
+    ST_RAW = 0x100
+};
+
+typedef struct StyledText {
+    Buf text;
+    uint16_t *styles;
+    size_t ch_len;
+    size_t ch_cap;
+} StyledText;
+
+static void st_free(StyledText *st) {
+    buf_free(&st->text);
+    free(st->styles);
+    st->styles = NULL;
+    st->ch_len = 0;
+    st->ch_cap = 0;
+}
+
+static int st_append(StyledText *st, const char *s, size_t len, uint16_t style) {
+    if (len == 0) return 0;
+    int add = str_chars(s, len);
+    if (st->ch_len + (size_t)add > st->ch_cap) {
+        size_t ncap = st->ch_cap ? st->ch_cap * 2 : 64;
+        while (ncap < st->ch_len + (size_t)add) ncap *= 2;
+        uint16_t *p = realloc(st->styles, ncap * sizeof(*p));
+        if (!p) return -1;
+        st->styles = p;
+        st->ch_cap = ncap;
+    }
+    if (buf_put(&st->text, s, len) != 0) return -1;
+    for (int i = 0; i < add; i++) {
+        st->styles[st->ch_len++] = style;
+    }
+    return 0;
+}
+
+static int st_append_cstr(StyledText *st, const char *s, uint16_t style) {
+    return st_append(st, s, strlen(s), style);
+}
+
+static uint8_t resolve_attr(const Palette *pal, uint16_t style, int is_h1, int is_h2, int is_th) {
+    if (style >= ST_RAW) return (uint8_t)(style & 0xFF);
+    if (style == ST_CODE) return pal->code;
+    if (is_h1) return pal->h1;
+    uint8_t fg = 0xFF;
+    switch (style) {
+        case ST_STRONG: fg = pal->strong; break;
+        case ST_EM:     fg = pal->em; break;
+        case ST_LINK:   fg = pal->link; break;
+        case ST_URL:    fg = pal->url; break;
+        case ST_STRIKE: fg = pal->strike; break;
+        case ST_DIM:    fg = pal->dim; break;
+        case ST_TASK:   fg = pal->task; break;
+        case ST_DONE:   fg = pal->done; break;
+        default:        return 0;
+    }
+    uint8_t bg = pal->bg;
+    if (is_h2) bg = pal->h2_bg;
+    else if (is_th) bg = (uint8_t)(pal->th >> 4);
+    return (uint8_t)((bg << 4) | fg);
+}
+
+static int line_push_span(MdLine *ln, int start, int end, uint8_t attr) {
+    if (attr == 0 || start > end) return 0;
+    if (ln->spans_len > 0 && ln->spans[ln->spans_len - 1].attr == attr &&
+        ln->spans[ln->spans_len - 1].end + 1 == start) {
+        ln->spans[ln->spans_len - 1].end = end;
+        return 0;
+    }
+    if (ln->spans_len == ln->spans_cap) {
+        size_t ncap = ln->spans_cap ? ln->spans_cap * 2 : 8;
+        MdSpan *p = realloc(ln->spans, ncap * sizeof(*p));
+        if (!p) return -1;
+        ln->spans = p;
+        ln->spans_cap = ncap;
+    }
+    ln->spans[ln->spans_len++] = (MdSpan){ start, end, attr };
+    return 0;
+}
+
+static MdLine *doc_add_line(MdDoc *doc, const char *utf8, size_t len) {
+    if (doc->lines_len == doc->lines_cap) {
+        size_t ncap = doc->lines_cap ? doc->lines_cap * 2 : 64;
+        MdLine *p = realloc(doc->lines, ncap * sizeof(*p));
+        if (!p) return NULL;
+        doc->lines = p;
+        doc->lines_cap = ncap;
+    }
+    char *copy = malloc(len + 1);
+    if (!copy) return NULL;
+    if (len > 0) memcpy(copy, utf8, len);
+    copy[len] = '\0';
+    MdLine *ln = &doc->lines[doc->lines_len++];
+    memset(ln, 0, sizeof(*ln));
+    ln->utf8 = copy;
+    return ln;
+}
+
+static int doc_add_styled(MdDoc *doc, const StyledText *st, const Palette *pal,
+                          uint8_t base_attr, int is_h1, int is_h2, int is_th) {
+    const char *txt = st->text.data ? st->text.data : "";
+    MdLine *ln = doc_add_line(doc, txt, st->text.len);
+    if (!ln) return -1;
+    for (size_t i = 0; i < st->ch_len; i++) {
+        uint8_t a = resolve_attr(pal, st->styles[i], is_h1, is_h2, is_th);
+        if (a == 0) a = base_attr;
+        if (a != 0 && line_push_span(ln, (int)i, (int)i, a) != 0) return -1;
+    }
+    return 0;
+}
+typedef struct Entity {
+    const char *name;
+    uint32_t cp;
+} Entity;
+
+static const Entity ENTITIES[] = {
+    { "amp", 38 }, { "lt", 60 }, { "gt", 62 }, { "quot", 34 }, { "apos", 39 },
+    { "nbsp", 160 }, { "mdash", 0x2014 }, { "ndash", 0x2013 }, { "hellip", 0x2026 },
+    { "copy", 0xA9 }, { "reg", 0xAE }, { "trade", 0x2122 }, { "times", 0xD7 },
+    { "rarr", 0x2192 }, { "larr", 0x2190 }, { "laquo", 0xAB }, { "raquo", 0xBB },
+    { "bull", 0x2022 }, { "middot", 0xB7 }, { "deg", 0xB0 }, { "plusmn", 0xB1 },
+    { "check", 0x2713 }, { "euro", 0x20AC },
+};
+
+static int decode_entity(const char *s, size_t len, uint32_t *cp, size_t *consumed) {
+    if (len < 3 || s[0] != '&') return 0;
+    size_t semi = 1;
+    while (semi < len && semi < 12 && s[semi] != ';') semi++;
+    if (semi >= len || s[semi] != ';') return 0;
+    if (s[1] == '#') {
+        char *endp = NULL;
+        unsigned long v = (s[2] == 'x' || s[2] == 'X')
+                              ? strtoul(s + 3, &endp, 16)
+                              : strtoul(s + 2, &endp, 10);
+        if (endp == s + semi && v <= 0x10FFFF) {
+            *cp = (uint32_t)v;
+            *consumed = semi + 1;
+            return 1;
+        }
+        return 0;
+    }
+    size_t nlen = semi - 1;
+    for (size_t i = 0; i < sizeof(ENTITIES) / sizeof(ENTITIES[0]); i++) {
+        if (strlen(ENTITIES[i].name) == nlen && memcmp(s + 1, ENTITIES[i].name, nlen) == 0) {
+            *cp = ENTITIES[i].cp;
+            *consumed = semi + 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void parse_inline(const char *s, size_t len, uint16_t cur_style,
+                         const Labels *lbl, StyledText *out) {
+    size_t i = 0;
+    while (i < len) {
+        char c = s[i];
+        if (c == '\\' && i + 1 < len && ispunct((unsigned char)s[i + 1])) {
+            st_append(out, s + i + 1, 1, cur_style);
+            i += 2;
+            continue;
+        }
+        if (c == '`') {
+            size_t ticks = 1;
+            while (i + ticks < len && s[i + ticks] == '`') ticks++;
+            size_t j = i + ticks;
+            int found = 0;
+            while (j + ticks <= len) {
+                if (memcmp(s + j, s + i, ticks) == 0 &&
+                    (j + ticks == len || s[j + ticks] != '`')) {
+                    found = 1;
+                    break;
+                }
+                j++;
+            }
+            if (found) {
+                const char *cs = s + i + ticks;
+                size_t clen = j - (i + ticks);
+                if (clen >= 2 && cs[0] == ' ' && cs[clen - 1] == ' ') {
+                    cs++;
+                    clen -= 2;
+                }
+                st_append(out, cs, clen, ST_CODE);
+                i = j + ticks;
+                continue;
+            }
+            st_append(out, s + i, ticks, cur_style);
+            i += ticks;
+            continue;
+        }
+        if (c == '*' || c == '_') {
+            size_t run = 1;
+            while (i + run < len && s[i + run] == c) run++;
+            size_t d = run >= 2 ? 2 : 1;
+            if (i + d < len && !isspace((unsigned char)s[i + d])) {
+                size_t j = i + d;
+                int found = 0;
+                while (j + d <= len) {
+                    if (s[j] == c && (d == 1 || s[j + 1] == c) &&
+                        !isspace((unsigned char)s[j - 1])) {
+                        found = 1;
+                        break;
+                    }
+                    j++;
+                }
+                if (found) {
+                    uint16_t inner = (d == 2) ? ST_STRONG : ST_EM;
+                    parse_inline(s + i + d, j - (i + d), inner, lbl, out);
+                    i = j + d;
+                    continue;
+                }
+            }
+            st_append(out, s + i, run, cur_style);
+            i += run;
+            continue;
+        }
+        if (c == '~' && i + 1 < len && s[i + 1] == '~') {
+            size_t j = i + 2;
+            int found = 0;
+            while (j + 2 <= len) {
+                if (s[j] == '~' && s[j + 1] == '~') {
+                    found = 1;
+                    break;
+                }
+                j++;
+            }
+            if (found && j > i + 2) {
+                parse_inline(s + i + 2, j - (i + 2), ST_STRIKE, lbl, out);
+                i = j + 2;
+                continue;
+            }
+        }
+        if (c == '[' || (c == '!' && i + 1 < len && s[i + 1] == '[')) {
+            int is_img = (c == '!');
+            size_t o = is_img ? i + 1 : i;
+            size_t close = o + 1;
+            int depth = 1;
+            while (close < len && depth > 0) {
+                if (s[close] == '[') depth++;
+                else if (s[close] == ']') depth--;
+                if (depth > 0) close++;
+            }
+            if (depth == 0 && close + 1 < len && s[close + 1] == '(') {
+                size_t pe = close + 2;
+                int pdepth = 1;
+                while (pe < len && pdepth > 0) {
+                    if (s[pe] == '(') pdepth++;
+                    else if (s[pe] == ')') pdepth--;
+                    if (pdepth > 0) pe++;
+                }
+                if (pdepth == 0) {
+                    const char *t = s + o + 1;
+                    size_t tlen = close - (o + 1);
+                    const char *u = s + close + 2;
+                    size_t ulen = pe - (close + 2);
+                    while (ulen > 0 && isspace((unsigned char)*u)) { u++; ulen--; }
+                    while (ulen > 0 && isspace((unsigned char)u[ulen - 1])) ulen--;
+                    if (is_img) {
+                        st_append_cstr(out, "[", ST_DIM);
+                        st_append_cstr(out, lbl->image, ST_DIM);
+                        st_append_cstr(out, ": ", ST_DIM);
+                        if (tlen > 0) parse_inline(t, tlen, ST_DIM, lbl, out);
+                        else st_append(out, u, ulen, ST_DIM);
+                        st_append_cstr(out, "]", ST_DIM);
+                    } else {
+                        parse_inline(t, tlen, ST_LINK, lbl, out);
+                        if (ulen > 0 && u[0] != '#' &&
+                            !(ulen == tlen && memcmp(u, t, ulen) == 0)) {
+                            st_append_cstr(out, " (", ST_URL);
+                            st_append(out, u, ulen, ST_URL);
+                            st_append_cstr(out, ")", ST_URL);
+                        }
+                    }
+                    i = pe + 1;
+                    continue;
+                }
+            }
+        }
+        if (c == '&') {
+            uint32_t cp = 0;
+            size_t cons = 0;
+            if (decode_entity(s + i, len - i, &cp, &cons)) {
+                Buf eb = { 0 };
+                if (buf_put_utf8(&eb, cp) == 0 && eb.data) {
+                    st_append(out, eb.data, eb.len, cur_style);
+                }
+                buf_free(&eb);
+                i += cons;
+                continue;
+            }
+        }
+        uint32_t cp = 0;
+        size_t step = utf8_next(s + i, len - i, &cp);
+        st_append(out, s + i, step, cur_style);
+        i += step;
+    }
+}
+static void emit_wrapped_styled(MdDoc *doc, const StyledText *src, int width,
+                                const char *first_pref, const char *cont_pref,
+                                uint16_t pref_style, const Palette *pal,
+                                uint8_t base_attr, int is_h1, int is_h2, int is_th) {
+    if (width < 12) width = 12;
+    const char *txt = src->text.data ? src->text.data : "";
+    size_t blen = src->text.len;
+    int first_w = str_dwidth(first_pref, strlen(first_pref));
+    int cont_w = str_dwidth(cont_pref, strlen(cont_pref));
+    int line_idx = 0;
+    size_t bpos = 0, cpos = 0;
+
+    do {
+        const char *pref = (line_idx == 0) ? first_pref : cont_pref;
+        int avail = width - ((line_idx == 0) ? first_w : cont_w);
+        if (avail < 4) avail = 4;
+
+        StyledText line = { 0 };
+        st_append_cstr(&line, pref, pref_style);
+
+        int acc = 0;
+        size_t last_sp_b = 0, last_sp_c = 0, last_sp_out_b = 0, last_sp_out_c = 0;
+        int has_sp = 0;
+        size_t start_b = bpos;
+
+        while (bpos < blen) {
+            uint32_t cp = 0;
+            size_t step = utf8_next(txt + bpos, blen - bpos, &cp);
+            int cw = cp_width(cp);
+            if (acc + cw > avail && bpos > start_b) {
+                if (has_sp) {
+                    line.text.len = last_sp_out_b;
+                    line.text.data[line.text.len] = '\0';
+                    line.ch_len = last_sp_out_c;
+                    bpos = last_sp_b;
+                    cpos = last_sp_c;
+                }
+                break;
+            }
+            if (cp == ' ') {
+                has_sp = 1;
+                last_sp_out_b = line.text.len;
+                last_sp_out_c = line.ch_len;
+                last_sp_b = bpos + step;
+                last_sp_c = cpos + 1;
+            }
+            uint16_t st = (cpos < src->ch_len) ? src->styles[cpos] : ST_PLAIN;
+            st_append(&line, txt + bpos, step, st);
+            acc += cw;
+            bpos += step;
+            cpos++;
+        }
+
+        if (is_h1 || is_h2) {
+            int cur_w = str_dwidth(line.text.data ? line.text.data : "", line.text.len);
+            while (cur_w < width) {
+                st_append_cstr(&line, " ", ST_PLAIN);
+                cur_w++;
+            }
+        }
+        doc_add_styled(doc, &line, pal, base_attr, is_h1, is_h2, is_th);
+        st_free(&line);
+        line_idx++;
+    } while (bpos < blen);
+}
+
+static int is_blank_line(const char *s) {
+    while (*s) {
+        if (!isspace((unsigned char)*s)) return 0;
+        s++;
+    }
+    return 1;
+}
+
+static int is_hr_line(const char *s) {
+    while (*s == ' ') s++;
+    char ch = *s;
+    if (ch != '-' && ch != '*' && ch != '_') return 0;
+    int cnt = 0;
+    while (*s) {
+        if (*s == ch) cnt++;
+        else if (!isspace((unsigned char)*s)) return 0;
+        s++;
+    }
+    return cnt >= 3;
+}
+
+static int fence_len(const char *s, char *out_ch) {
+    while (*s == ' ') s++;
+    if (*s != '`' && *s != '~') return 0;
+    char ch = *s;
+    int n = 0;
+    while (s[n] == ch) n++;
+    if (n < 3) return 0;
+    *out_ch = ch;
+    return n;
+}
+
+static int is_delim_row(const char *s) {
+    int dashes = 0;
+    while (*s) {
+        if (*s == '-') dashes++;
+        else if (*s != '|' && *s != ':' && !isspace((unsigned char)*s)) return 0;
+        s++;
+    }
+    return dashes >= 1;
+}
+
+static void split_table_cells(const char *line, char ***cells_out, size_t *count_out) {
+    while (isspace((unsigned char)*line)) line++;
+    if (*line == '|') line++;
+    size_t len = strlen(line);
+    while (len > 0 && isspace((unsigned char)line[len - 1])) len--;
+    if (len > 0 && line[len - 1] == '|' && (len < 2 || line[len - 2] != '\\')) len--;
+
+    char **cells = NULL;
+    size_t count = 0;
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i == len || (line[i] == '|' && (i == 0 || line[i - 1] != '\\'))) {
+            size_t a = start, b = i;
+            while (a < b && isspace((unsigned char)line[a])) a++;
+            while (b > a && isspace((unsigned char)line[b - 1])) b--;
+            char *cell = malloc(b - a + 1);
+            if (cell) {
+                memcpy(cell, line + a, b - a);
+                cell[b - a] = '\0';
+                char **np = realloc(cells, (count + 1) * sizeof(*np));
+                if (np) {
+                    cells = np;
+                    cells[count++] = cell;
+                } else {
+                    free(cell);
+                }
+            }
+            start = i + 1;
+        }
+    }
+    *cells_out = cells;
+    *count_out = count;
+}
+
+static void emit_table_border(MdDoc *doc, const int *w, size_t ncol,
+                              const char *l, const char *fill,
+                              const char *mid, const char *r, uint8_t frame_attr) {
+    Buf b = { 0 };
+    buf_puts(&b, l);
+    for (size_t c = 0; c < ncol; c++) {
+        buf_put_rep(&b, fill, w[c] + 2);
+        buf_puts(&b, (c + 1 < ncol) ? mid : r);
+    }
+    MdLine *ln = doc_add_line(doc, b.data ? b.data : "", b.len);
+    if (ln && ln->utf8) {
+        int chars = str_chars(ln->utf8, b.len);
+        if (chars > 0) line_push_span(ln, 0, chars - 1, frame_attr);
+    }
+    buf_free(&b);
+}
+static void render_table(MdDoc *doc, const char *const *src, size_t first, size_t last,
+                         int width, const Labels *lbl, const Palette *pal) {
+    int has_hdr = (first < last && is_delim_row(src[first + 1]));
+    size_t max_rows = last - first + 1;
+    char ***rows = calloc(max_rows, sizeof(*rows));
+    size_t *rcounts = calloc(max_rows, sizeof(*rcounts));
+    if (!rows || !rcounts) {
+        free(rows);
+        free(rcounts);
+        return;
+    }
+    size_t nrows = 0, ncol = 0;
+    for (size_t i = first; i <= last; i++) {
+        if (has_hdr && i == first + 1) continue;
+        split_table_cells(src[i], &rows[nrows], &rcounts[nrows]);
+        if (rcounts[nrows] > ncol) ncol = rcounts[nrows];
+        nrows++;
+    }
+    if (ncol > 0) {
+        int *colw = calloc(ncol, sizeof(*colw));
+        for (size_t c = 0; c < ncol; c++) colw[c] = 3;
+        for (size_t r = 0; r < nrows; r++) {
+            for (size_t c = 0; c < rcounts[r]; c++) {
+                StyledText st = { 0 };
+                parse_inline(rows[r][c], strlen(rows[r][c]), ST_PLAIN, lbl, &st);
+                int dw = str_dwidth(st.text.data ? st.text.data : "", st.text.len);
+                if (dw > colw[c]) colw[c] = dw;
+                st_free(&st);
+            }
+        }
+        int avail = width - (int)(3 * ncol + 1);
+        int sum = 0;
+        for (size_t c = 0; c < ncol; c++) sum += colw[c];
+        while (sum > avail && avail > (int)(4 * ncol)) {
+            size_t widest = 0;
+            for (size_t c = 1; c < ncol; c++) {
+                if (colw[c] > colw[widest]) widest = c;
+            }
+            if (colw[widest] <= 4) break;
+            colw[widest]--;
+            sum--;
+        }
+
+        emit_table_border(doc, colw, ncol,
+                          has_hdr ? "╒" : "┌", has_hdr ? "═" : "─",
+                          has_hdr ? "╤" : "┬", has_hdr ? "╕" : "┐", pal->frame);
+        for (size_t r = 0; r < nrows; r++) {
+            int is_th = (has_hdr && r == 0);
+            uint16_t sep_st = (uint16_t)(ST_RAW | (is_th ? pal->pipe : pal->frame));
+            StyledText line = { 0 };
+            st_append_cstr(&line, "│ ", sep_st);
+            for (size_t c = 0; c < ncol; c++) {
+                StyledText cell = { 0 };
+                if (c < rcounts[r]) {
+                    parse_inline(rows[r][c], strlen(rows[r][c]), ST_PLAIN, lbl, &cell);
+                }
+                int used = 0;
+                const char *ct = cell.text.data ? cell.text.data : "";
+                size_t bp = 0, cp_idx = 0;
+                while (bp < cell.text.len) {
+                    uint32_t cp = 0;
+                    size_t step = utf8_next(ct + bp, cell.text.len - bp, &cp);
+                    int cw = cp_width(cp);
+                    if (used + cw > colw[c]) break;
+                    uint16_t s = (cp_idx < cell.ch_len) ? cell.styles[cp_idx] : ST_PLAIN;
+                    st_append(&line, ct + bp, step, s);
+                    used += cw;
+                    bp += step;
+                    cp_idx++;
+                }
+                while (used < colw[c]) {
+                    st_append_cstr(&line, " ", ST_PLAIN);
+                    used++;
+                }
+                st_append_cstr(&line, (c + 1 < ncol) ? " │ " : " │", sep_st);
+                st_free(&cell);
+            }
+            doc_add_styled(doc, &line, pal, is_th ? pal->th : 0, 0, 0, is_th);
+            st_free(&line);
+            if (is_th) {
+                emit_table_border(doc, colw, ncol, "╞", "═", "╪", "╡", pal->frame);
+            }
+        }
+        emit_table_border(doc, colw, ncol, "└", "─", "┴", "┘", pal->frame);
+        free(colw);
+    }
+
+    for (size_t r = 0; r < nrows; r++) {
+        for (size_t c = 0; c < rcounts[r]; c++) free(rows[r][c]);
+        free(rows[r]);
+    }
+    free(rows);
+    free(rcounts);
+}
+enum {
+    CODE_LANG_OTHER = 0,
+    CODE_LANG_SHELL,
+    CODE_LANG_PHP,
+    CODE_LANG_JSON,
+    CODE_LANG_JS
+};
+
+static int detect_fence_lang(const char *s, size_t len) {
+    while (len > 0 && isspace((unsigned char)*s)) { s++; len--; }
+    size_t w = 0;
+    while (w < len && !isspace((unsigned char)s[w])) w++;
+    if (w == 0) return CODE_LANG_OTHER;
+    if ((w == 4 && strncasecmp(s, "bash", 4) == 0) ||
+        (w == 2 && strncasecmp(s, "sh", 2) == 0) ||
+        (w == 3 && strncasecmp(s, "zsh", 3) == 0) ||
+        (w == 5 && strncasecmp(s, "shell", 5) == 0) ||
+        (w == 10 && strncasecmp(s, "powershell", 10) == 0) ||
+        (w == 4 && strncasecmp(s, "pwsh", 4) == 0)) return CODE_LANG_SHELL;
+    if (w == 3 && strncasecmp(s, "php", 3) == 0) return CODE_LANG_PHP;
+    if ((w == 4 && strncasecmp(s, "json", 4) == 0) ||
+        (w == 5 && strncasecmp(s, "jsonc", 5) == 0)) return CODE_LANG_JSON;
+    if ((w == 2 && strncasecmp(s, "js", 2) == 0) ||
+        (w == 10 && strncasecmp(s, "javascript", 10) == 0) ||
+        (w == 2 && strncasecmp(s, "ts", 2) == 0) ||
+        (w == 10 && strncasecmp(s, "typescript", 10) == 0)) return CODE_LANG_JS;
+    return CODE_LANG_OTHER;
+}
+
+static int is_ident_ch(unsigned char c) {
+    return isalnum(c) || c == '_';
+}
+
+static int is_code_keyword(const char *w, size_t len, int lang) {
+    static const char *const KW_SHELL[] = {
+        "if", "then", "elif", "else", "fi", "for", "while", "until",
+        "do", "done", "case", "esac", "in", "function", "return",
+        "local", "export", "unset", "echo", "printf", "source",
+        "exit", "true", "false", "foreach", "param", NULL
+    };
+    static const char *const KW_PHP[] = {
+        "php", "declare", "strict_types", "namespace", "use", "class",
+        "interface", "trait", "enum", "extends", "implements", "final",
+        "abstract", "readonly", "public", "protected", "private", "set",
+        "static", "const", "function", "fn", "return", "yield", "new",
+        "match", "switch", "case", "default", "if", "elseif", "else",
+        "for", "foreach", "as", "while", "do", "break", "continue",
+        "try", "catch", "finally", "throw", "echo", "true", "false",
+        "null", NULL
+    };
+    static const char *const KW_JSON[] = {
+        "true", "false", "null", NULL
+    };
+    static const char *const KW_JS[] = {
+        "const", "let", "var", "function", "return", "if", "else",
+        "switch", "case", "default", "for", "of", "in", "while", "do",
+        "break", "continue", "try", "catch", "finally", "throw", "new",
+        "class", "extends", "import", "export", "from", "async", "await",
+        "typeof", "instanceof", "true", "false", "null", "undefined", NULL
+    };
+    const char *const *list = NULL;
+    if (lang == CODE_LANG_SHELL) list = KW_SHELL;
+    else if (lang == CODE_LANG_PHP) list = KW_PHP;
+    else if (lang == CODE_LANG_JSON) list = KW_JSON;
+    else if (lang == CODE_LANG_JS) list = KW_JS;
+    if (!list) return 0;
+    for (size_t i = 0; list[i]; i++) {
+        if (strlen(list[i]) == len &&
+            ((lang == CODE_LANG_PHP || lang == CODE_LANG_SHELL)
+                 ? strncasecmp(list[i], w, len) == 0
+                 : memcmp(list[i], w, len) == 0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
+    const uint8_t c_body = 0x0B; /* #00FFFF на #000000 */
+    const uint8_t c_str  = 0x0A; /* #00FF00 на #000000 */
+    const uint8_t c_cmt  = 0x03; /* #00A0A0 на #000000 */
+    const uint8_t c_flag = 0x0E; /* #FFFF00 на #000000 */
+    const uint8_t c_kw   = 0x0F; /* #FFFFFF на #000000 */
+    const char *t = ln->utf8;
+    int total = str_chars(t, strlen(t));
+    if (total <= 0) return;
+    if (lang == CODE_LANG_OTHER) {
+        line_push_span(ln, 0, total - 1, c_body);
+        return;
+    }
+
+    size_t bi = 0;
+    int ci = 0;
+    while (bi < raw_len) {
+        char c = t[bi];
+        /* Комментарии */
+        if (((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP) && c == '#' &&
+             (bi == 0 || isspace((unsigned char)t[bi - 1]))) ||
+            ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS || lang == CODE_LANG_JSON) &&
+             c == '/' && bi + 1 < raw_len && t[bi + 1] == '/')) {
+            int rem = str_chars(t + bi, raw_len - bi);
+            line_push_span(ln, ci, ci + rem - 1, c_cmt);
+            ci += rem;
+            bi = raw_len;
+            break;
+        }
+        if ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS) &&
+            c == '/' && bi + 1 < raw_len && t[bi + 1] == '*') {
+            size_t j = bi + 2;
+            while (j + 1 < raw_len && !(t[j] == '*' && t[j + 1] == '/')) j++;
+            size_t end_b = (j + 1 < raw_len) ? j + 2 : raw_len;
+            int cnt = str_chars(t + bi, end_b - bi);
+            line_push_span(ln, ci, ci + cnt - 1, c_cmt);
+            ci += cnt;
+            bi = end_b;
+            continue;
+        }
+        /* Строки "..." и '...' */
+        if (c == '"' || (c == '\'' && lang != CODE_LANG_JSON)) {
+            char q = c;
+            size_t j = bi + 1;
+            while (j < raw_len) {
+                if (t[j] == '\\' && j + 1 < raw_len) {
+                    j += 2;
+                    continue;
+                }
+                if (t[j] == q) {
+                    j++;
+                    break;
+                }
+                j++;
+            }
+            int cnt = str_chars(t + bi, j - bi);
+            uint8_t sa = c_str;
+            if (lang == CODE_LANG_JSON && j - bi >= 4 && t[bi + 1] == '-') {
+                sa = c_flag;
+            }
+            line_push_span(ln, ci, ci + cnt - 1, sa);
+            ci += cnt;
+            bi = j;
+            continue;
+        }
+        /* CLI-флаги вида --flag или -v */
+        if ((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP) && c == '-' &&
+            (bi == 0 || isspace((unsigned char)t[bi - 1])) &&
+            bi + 1 < raw_len &&
+            (t[bi + 1] == '-' || isalnum((unsigned char)t[bi + 1]))) {
+            size_t j = bi + 1;
+            while (j < raw_len && (isalnum((unsigned char)t[j]) || t[j] == '-' || t[j] == '_')) {
+                j++;
+            }
+            int cnt = str_chars(t + bi, j - bi);
+            line_push_span(ln, ci, ci + cnt - 1, c_flag);
+            ci += cnt;
+            bi = j;
+            continue;
+        }
+        if ((isalpha((unsigned char)c) || c == '_') &&
+            (bi == 0 || (!is_ident_ch((unsigned char)t[bi - 1]) && t[bi - 1] != '-'))) {
+            size_t j = bi + 1;
+            while (j < raw_len && is_ident_ch((unsigned char)t[j])) j++;
+            if (j == raw_len || t[j] != '-') {
+                int cnt = (int)(j - bi);
+                uint8_t wa = is_code_keyword(t + bi, j - bi, lang) ? c_kw : c_body;
+                line_push_span(ln, ci, ci + cnt - 1, wa);
+                ci += cnt;
+                bi = j;
+                continue;
+            }
+        }
+        uint32_t cp = 0;
+        bi += utf8_next(t + bi, raw_len - bi, &cp);
+        line_push_span(ln, ci, ci, c_body);
+        ci++;
+    }
+    if (ci < total) {
+        line_push_span(ln, ci, total - 1, c_body);
+    }
+}
+
+int md_render_doc(const char *const *src_lines,
+                  size_t src_count,
+                  int width,
+                  MdLang lang,
+                  MdTheme theme,
+                  MdDoc *out) {
+    memset(out, 0, sizeof(*out));
+    if (width < 40) width = 40;
+    const Palette *pal = &PALETTES[theme];
+    const Labels *lbl = &LABELS[lang];
+    static const char *const BULLETS[3] = { "•", "◦", "▪" };
+    static const char *const ALERT_KEYS[5] = { "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION" };
+
+    size_t i = 0;
+    while (i < src_count) {
+        const char *l = src_lines[i];
+        if (i == 0 && (unsigned char)l[0] == 0xEF &&
+            (unsigned char)l[1] == 0xBB && (unsigned char)l[2] == 0xBF) {
+            l += 3;
+        }
+        if (is_blank_line(l)) {
+            if (out->lines_len > 0 && !is_blank_line(out->lines[out->lines_len - 1].utf8)) {
+                doc_add_line(out, "", 0);
+            }
+            i++;
+            continue;
+        }
+        char fch = 0;
+        int flen = fence_len(l, &fch);
+        if (flen > 0) {
+            uint8_t fmark = 0x03; /* #00A0A0 на #000000 */
+            uint8_t flang = 0x0E; /* #FFFF00 на #000000 */
+            uint8_t fbody = 0x0B; /* #00FFFF на #000000 */
+            const char *fp = l;
+            while (*fp == ' ') fp++;
+            int code_lang = detect_fence_lang(fp + flen, strlen(fp + flen));
+            Buf hb = { 0 };
+            buf_puts(&hb, l);
+            int hw = str_dwidth(hb.data ? hb.data : "", hb.len);
+            while (hw < width) { buf_putc(&hb, ' '); hw++; }
+            MdLine *hl = doc_add_line(out, hb.data ? hb.data : "", hb.len);
+            if (hl && hl->utf8) {
+                int lead = (int)(fp - l);
+                int total = str_chars(hl->utf8, hb.len);
+                int lang_end = lead + flen;
+                while (lang_end < total && hl->utf8[lang_end] != ' ' && hl->utf8[lang_end] != '\0') {
+                    lang_end++;
+                }
+                if (total > 0) {
+                    line_push_span(hl, 0, lead + flen - 1, fmark);
+                    if (lang_end > lead + flen) {
+                        line_push_span(hl, lead + flen, lang_end - 1, flang);
+                    }
+                    if (lang_end < total) {
+                        line_push_span(hl, lang_end, total - 1, fbody);
+                    }
+                }
+            }
+            buf_free(&hb);
+            i++;
+            while (i < src_count) {
+                const char *x = src_lines[i++];
+                size_t raw_len = strlen(x);
+                char endch = 0;
+                int elen = fence_len(x, &endch);
+                int is_end = (elen >= flen && endch == fch);
+                Buf cb = { 0 };
+                buf_puts(&cb, x);
+                int cw = str_dwidth(cb.data ? cb.data : "", cb.len);
+                while (cw < width) { buf_putc(&cb, ' '); cw++; }
+                MdLine *cl = doc_add_line(out, cb.data ? cb.data : "", cb.len);
+                if (cl && cl->utf8) {
+                    if (is_end) {
+                        int nch = str_chars(cl->utf8, cb.len);
+                        if (nch > 0) line_push_span(cl, 0, nch - 1, fmark);
+                    } else {
+                        paint_code_line(cl, raw_len, code_lang);
+                    }
+                }
+                buf_free(&cb);
+                if (is_end) break;
+            }
+            continue;
+        }
+        const char *p = l;
+        while (*p == ' ') p++;
+        if (*p == '|' && i + 1 < src_count) {
+            const char *nx = src_lines[i + 1];
+            while (*nx == ' ') nx++;
+            if (*nx == '|' || is_delim_row(nx)) {
+                size_t j = i;
+                while (j < src_count) {
+                    const char *t = src_lines[j];
+                    while (*t == ' ') t++;
+                    if (*t != '|') break;
+                    j++;
+                }
+                render_table(out, src_lines, i, j - 1, width, lbl, pal);
+                i = j;
+                continue;
+            }
+        }
+        if (*p == '#') {
+            int lvl = 0;
+            while (p[lvl] == '#' && lvl < 6) lvl++;
+            if (p[lvl] == ' ' || p[lvl] == '\0') {
+                const char *txt = p + lvl;
+                while (*txt == ' ') txt++;
+                size_t tlen = strlen(txt);
+                while (tlen > 0 && (txt[tlen - 1] == ' ' || txt[tlen - 1] == '#')) tlen--;
+                if (out->lines_len > 0 && lvl > 1 &&
+                    !is_blank_line(out->lines[out->lines_len - 1].utf8)) {
+                    doc_add_line(out, "", 0);
+                }
+                StyledText st = { 0 };
+                parse_inline(txt, tlen, ST_PLAIN, lbl, &st);
+                uint8_t ha = (lvl == 1) ? pal->h1 : (lvl == 2) ? pal->h2 : (lvl == 3) ? pal->h3 : pal->h4;
+                emit_wrapped_styled(out, &st, width, (lvl <= 2) ? " " : "", (lvl <= 2) ? " " : "",
+                                    ST_PLAIN, pal, ha, lvl == 1, lvl == 2, 0);
+                st_free(&st);
+                i++;
+                continue;
+            }
+        }
+        if (is_hr_line(l)) {
+            Buf hr = { 0 };
+            buf_put_rep(&hr, "─", width);
+            doc_add_line(out, hr.data ? hr.data : "", hr.len);
+            buf_free(&hr);
+            i++;
+            continue;
+        }
+        if (*p == '>') {
+            const char *q = p + 1;
+            if (*q == ' ') q++;
+            int matched_alert = -1;
+            for (int a = 0; a < 5; a++) {
+                size_t klen = strlen(ALERT_KEYS[a]);
+                if (q[0] == '[' && q[1] == '!' &&
+                    strncasecmp(q + 2, ALERT_KEYS[a], klen) == 0 && q[2 + klen] == ']') {
+                    matched_alert = a;
+                    break;
+                }
+            }
+            if (matched_alert >= 0) {
+                StyledText at = { 0 };
+                st_append_cstr(&at, "▌ ", ST_PLAIN);
+                st_append_cstr(&at, lbl->alert[matched_alert],
+                               (uint16_t)(ST_RAW | pal->alert[matched_alert]));
+                doc_add_styled(out, &at, pal, 0, 0, 0, 0);
+                st_free(&at);
+                i++;
+                continue;
+            }
+            StyledText st = { 0 };
+            parse_inline(q, strlen(q), ST_PLAIN, lbl, &st);
+            emit_wrapped_styled(out, &st, width, "▌ ", "▌ ", ST_PLAIN, pal, 0, 0, 0, 0);
+            st_free(&st);
+            i++;
+            continue;
+        }
+        int ind = (int)(p - l);
+        if (ind <= 12 && (*p == '-' || *p == '*' || *p == '+') && p[1] == ' ') {
+            const char *rest = p + 2;
+            char first[32], cont[32];
+            int depth = (ind / 2) % 3;
+            int nsp = ind + 2;
+            if (nsp > (int)sizeof(cont) - 1) nsp = (int)sizeof(cont) - 1;
+            memset(cont, ' ', (size_t)nsp);
+            cont[nsp] = '\0';
+            snprintf(first, sizeof(first), "%.*s%s ", ind, l, BULLETS[depth]);
+
+            StyledText st = { 0 };
+            uint16_t base_st = ST_PLAIN;
+            if (rest[0] == '[' && (rest[1] == ' ' || rest[1] == 'x' || rest[1] == 'X') &&
+                rest[2] == ']' && rest[3] == ' ') {
+                int done = (rest[1] != ' ');
+                st_append_cstr(&st, done ? "☑ " : "☐ ", done ? ST_DONE : ST_TASK);
+                if (done) base_st = ST_STRIKE;
+                rest += 4;
+            }
+            parse_inline(rest, strlen(rest), base_st, lbl, &st);
+            emit_wrapped_styled(out, &st, width, first, cont, ST_PLAIN, pal, 0, 0, 0, 0);
+            st_free(&st);
+            i++;
+            continue;
+        }
+        Buf para = { 0 };
+        while (i < src_count && !is_blank_line(src_lines[i])) {
+            const char *x = src_lines[i];
+            const char *t = x;
+            while (*t == ' ') t++;
+            if (para.len > 0 &&
+                (*t == '#' || *t == '>' || *t == '|' || is_hr_line(x) ||
+                 fence_len(x, &fch) > 0 ||
+                 ((*t == '-' || *t == '*' || *t == '+') && t[1] == ' '))) {
+                break;
+            }
+            if (para.len > 0) buf_putc(&para, ' ');
+            buf_puts(&para, t);
+            i++;
+        }
+        StyledText st = { 0 };
+        parse_inline(para.data ? para.data : "", para.len, ST_PLAIN, lbl, &st);
+        emit_wrapped_styled(out, &st, width, "", "", ST_PLAIN, pal, 0, 0, 0, 0);
+        st_free(&st);
+        buf_free(&para);
+    }
+
+    if (out->lines_len > 0) {
+        out->painted = calloc(out->lines_len, 1);
+    }
+    return 0;
+}
+
+void md_doc_free(MdDoc *doc) {
+    if (!doc) return;
+    for (size_t i = 0; i < doc->lines_len; i++) {
+        free(doc->lines[i].utf8);
+        free(doc->lines[i].spans);
+    }
+    free(doc->lines);
+    free(doc->painted);
+    memset(doc, 0, sizeof(*doc));
+}

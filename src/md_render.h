@@ -1,0 +1,51 @@
+#ifndef MD_RENDER_H
+#define MD_RENDER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct MdSpan {
+    int start;      /* 0-based индекс символа в строке wchar_t */
+    int end;        /* включительно */
+    uint8_t attr;   /* консольный атрибут: (bg << 4) | fg */
+} MdSpan;
+
+typedef struct MdLine {
+    char *utf8;
+    MdSpan *spans;
+    size_t spans_len;
+    size_t spans_cap;
+} MdLine;
+
+typedef struct MdDoc {
+    MdLine *lines;
+    size_t lines_len;
+    size_t lines_cap;
+    unsigned char *painted;
+} MdDoc;
+
+typedef enum MdLang {
+    MD_LANG_EN = 0,
+    MD_LANG_RU,
+    MD_LANG_PL
+} MdLang;
+
+typedef enum MdTheme {
+    MD_THEME_BLUE = 0,
+    MD_THEME_BLACK,
+    MD_THEME_WHITE
+} MdTheme;
+
+MdLang md_detect_lang(void);
+MdTheme md_detect_theme(void);
+
+int md_render_doc(const char *const *src_lines,
+                  size_t src_count,
+                  int width,
+                  MdLang lang,
+                  MdTheme theme,
+                  MdDoc *out);
+
+void md_doc_free(MdDoc *doc);
+
+#endif
