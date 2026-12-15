@@ -449,18 +449,6 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
     if (first < 0) first = 0;
     if ((size_t)last >= ent->doc.lines_len) last = (int)ent->doc.lines_len - 1;
 
-    static const unsigned char FG_RGB[16][3] = {
-        { 0x00, 0x00, 0x00 }, { 0x00, 0x00, 0xA0 }, { 0x00, 0xA0, 0x00 }, { 0x00, 0xA0, 0xA0 },
-        { 0xA0, 0x00, 0x00 }, { 0xA0, 0x00, 0xA0 }, { 0xA0, 0xA0, 0x00 }, { 0xC0, 0xC0, 0xC0 },
-        { 0x80, 0x80, 0x80 }, { 0x00, 0x00, 0xFF }, { 0x00, 0xFF, 0x00 }, { 0x00, 0xFF, 0xFF },
-        { 0xFF, 0x00, 0x00 }, { 0xFF, 0x00, 0xFF }, { 0xFF, 0xFF, 0x00 }, { 0xFF, 0xFF, 0xFF },
-    };
-    static const unsigned char BG_RGB[16][3] = {
-        { 0x00, 0x00, 0x00 }, { 0x00, 0x30, 0x70 }, { 0x00, 0x80, 0x00 }, { 0x00, 0x80, 0x80 },
-        { 0x80, 0x00, 0x00 }, { 0x80, 0x00, 0x80 }, { 0x80, 0x80, 0x00 }, { 0xC0, 0xC0, 0xC0 },
-        { 0x80, 0x80, 0x80 }, { 0x00, 0x00, 0xFF }, { 0x00, 0xFF, 0x00 }, { 0x00, 0xFF, 0xFF },
-        { 0xFF, 0x00, 0x00 }, { 0xFF, 0x00, 0xFF }, { 0xFF, 0xFF, 0x00 }, { 0xFF, 0xFF, 0xFF },
-    };
     for (int ln = first; ln <= last; ln++) {
         const MdLine *ml = &ent->doc.lines[ln];
         for (size_t s = 0; s < ml->spans_len; s++) {
@@ -474,13 +462,13 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
             etc.Base.StartPos = ml->spans[s].start;
             etc.Base.EndPos = ml->spans[s].end;
             etc.Base.Color = (int)attr;
-            etc.TrueColor.Fore.R = FG_RGB[fg][0];
-            etc.TrueColor.Fore.G = FG_RGB[fg][1];
-            etc.TrueColor.Fore.B = FG_RGB[fg][2];
+            etc.TrueColor.Fore.R = g_md_fg_rgb[fg][0];
+            etc.TrueColor.Fore.G = g_md_fg_rgb[fg][1];
+            etc.TrueColor.Fore.B = g_md_fg_rgb[fg][2];
             etc.TrueColor.Fore.Flags = 1;
-            etc.TrueColor.Back.R = BG_RGB[bg][0];
-            etc.TrueColor.Back.G = BG_RGB[bg][1];
-            etc.TrueColor.Back.B = BG_RGB[bg][2];
+            etc.TrueColor.Back.R = g_md_bg_rgb[bg][0];
+            etc.TrueColor.Back.G = g_md_bg_rgb[bg][1];
+            etc.TrueColor.Back.B = g_md_bg_rgb[bg][2];
             etc.TrueColor.Back.Flags = 1;
             g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
         }

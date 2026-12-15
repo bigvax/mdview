@@ -5,7 +5,7 @@ WINPORT_INC ?= $(FAR2L_ROOT)/WinPort
 CFLAGS ?= -O2
 CFLAGS += -std=gnu11 -Wall -Wextra -Wformat=2 -fPIC
 
-VERSION := 1.0
+VERSION := 1.1
 TARGET := build/mdview.far-plug-wide
 RELEASE_TAR := build/mdview-$(VERSION)-linux-x86_64.tar.gz
 SRCS := src/md_render.c src/md_plugin.c

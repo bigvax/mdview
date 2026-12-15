@@ -36,6 +36,9 @@ typedef enum MdTheme {
     MD_THEME_WHITE
 } MdTheme;
 
+extern unsigned char g_md_fg_rgb[16][3];
+extern unsigned char g_md_bg_rgb[16][3];
+
 MdLang md_detect_lang(void);
 MdTheme md_detect_theme(void);
 
