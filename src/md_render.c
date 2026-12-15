@@ -812,7 +812,7 @@ static void render_table(MdDoc *doc, const char *const *src, size_t first, size_
                           has_hdr ? "╤" : "┬", has_hdr ? "╕" : "┐", pal->frame);
         for (size_t r = 0; r < nrows; r++) {
             int is_th = (has_hdr && r == 0);
-            uint16_t sep_st = (uint16_t)(ST_RAW | (is_th ? pal->pipe : pal->frame));
+            uint16_t sep_st = (uint16_t)(ST_RAW | pal->frame);
             StyledText line = { 0 };
             st_append_cstr(&line, "│ ", sep_st);
             for (size_t c = 0; c < ncol; c++) {
@@ -941,6 +941,8 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
     const uint8_t c_cmt  = 0x03; /* #00A0A0 на #000000 */
     const uint8_t c_flag = 0x0E; /* #FFFF00 на #000000 */
     const uint8_t c_kw   = 0x0F; /* #FFFFFF на #000000 */
+    const uint8_t c_var  = 0x0D; /* #FF00FF на #000000 */
+    const uint8_t c_op   = 0x0C; /* #FF0000 на #000000 */
     const char *t = ln->utf8;
     int total = str_chars(t, strlen(t));
     if (total <= 0) return;
@@ -951,9 +953,9 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
 
     size_t bi = 0;
     int ci = 0;
+    int expect_cmd = (lang == CODE_LANG_SHELL);
     while (bi < raw_len) {
         char c = t[bi];
-        /* Комментарии */
         if (((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP) && c == '#' &&
              (bi == 0 || isspace((unsigned char)t[bi - 1]))) ||
             ((lang == CODE_LANG_PHP || lang == CODE_LANG_JS || lang == CODE_LANG_JSON) &&
@@ -975,8 +977,7 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
             bi = end_b;
             continue;
         }
-        /* Строки "..." и '...' */
-        if (c == '"' || (c == '\'' && lang != CODE_LANG_JSON)) {
+        if (c == 0x22 || (c == 0x27 && lang != CODE_LANG_JSON)) {
             char q = c;
             size_t j = bi + 1;
             while (j < raw_len) {
@@ -998,9 +999,38 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
             line_push_span(ln, ci, ci + cnt - 1, sa);
             ci += cnt;
             bi = j;
+            expect_cmd = 0;
             continue;
         }
-        /* CLI-флаги вида --flag или -v */
+        if (lang == CODE_LANG_SHELL && c == '$') {
+            size_t j = bi + 1;
+            if (j < raw_len && t[j] == '{') {
+                while (j < raw_len && t[j] != '}') j++;
+                if (j < raw_len) j++;
+            } else if (j < raw_len && strchr("?#@*!$-0123456789", t[j])) {
+                j++;
+            } else {
+                while (j < raw_len && is_ident_ch((unsigned char)t[j])) j++;
+            }
+            if (j > bi + 1) {
+                int cnt = str_chars(t + bi, j - bi);
+                line_push_span(ln, ci, ci + cnt - 1, c_var);
+                ci += cnt;
+                bi = j;
+                expect_cmd = 0;
+                continue;
+            }
+        }
+        if (lang == CODE_LANG_SHELL && (c == '|' || c == '&' || c == ';' || c == '>' || c == '<')) {
+            size_t j = bi + 1;
+            if (j < raw_len && t[j] == c && (c == '|' || c == '&' || c == '>')) j++;
+            int cnt = (int)(j - bi);
+            line_push_span(ln, ci, ci + cnt - 1, c_op);
+            ci += cnt;
+            bi = j;
+            if (c == '|' || c == '&' || c == ';') expect_cmd = 1;
+            continue;
+        }
         if ((lang == CODE_LANG_SHELL || lang == CODE_LANG_PHP) && c == '-' &&
             (bi == 0 || isspace((unsigned char)t[bi - 1])) &&
             bi + 1 < raw_len &&
@@ -1014,6 +1044,30 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
             ci += cnt;
             bi = j;
             continue;
+        }
+        if (lang == CODE_LANG_SHELL && expect_cmd && !isspace((unsigned char)c)) {
+            size_t j = bi;
+            while (j < raw_len && !isspace((unsigned char)t[j]) &&
+                   !strchr("|&;><\"'$=", t[j])) {
+                j++;
+            }
+            if (j < raw_len && t[j] == '=') {
+                int cnt = str_chars(t + bi, j - bi);
+                line_push_span(ln, ci, ci + cnt - 1, c_var);
+                line_push_span(ln, ci + cnt, ci + cnt, c_op);
+                ci += cnt + 1;
+                bi = j + 1;
+                continue;
+            }
+            if (j > bi) {
+                int cnt = str_chars(t + bi, j - bi);
+                uint8_t ca = is_code_keyword(t + bi, j - bi, lang) ? c_kw : c_flag;
+                line_push_span(ln, ci, ci + cnt - 1, ca);
+                ci += cnt;
+                bi = j;
+                expect_cmd = 0;
+                continue;
+            }
         }
         if ((isalpha((unsigned char)c) || c == '_') &&
             (bi == 0 || (!is_ident_ch((unsigned char)t[bi - 1]) && t[bi - 1] != '-'))) {
@@ -1057,14 +1111,14 @@ static const unsigned char DEF_BG_RGB[16][3] = {
 
 static int parse_rgb_token(const char **pp, unsigned char out[3]) {
     const char *q = *pp;
-    while (*q == ' ' || *q == '\t') q++;
-    if (*q != '#') return 0;
+    while (*q == 0x20 || *q == 0x09) q++;
+    if (*q != 0x23) return 0;
     for (int i = 1; i <= 6; i++) {
         if (!isxdigit((unsigned char)q[i])) return 0;
     }
     char hex[7];
     memcpy(hex, q + 1, 6);
-    hex[6] = '\0';
+    hex[6] = 0;
     unsigned long v = strtoul(hex, NULL, 16);
     out[0] = (unsigned char)((v >> 16) & 0xFF);
     out[1] = (unsigned char)((v >> 8) & 0xFF);
