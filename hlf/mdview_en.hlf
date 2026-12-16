@@ -16,8 +16,6 @@ with 24-bit TrueColor highlighting.
   ~F6~               Document table of contents (H1–H6 headings)
   ~F7~               Standard far2l editor search
   ~Enter, Ctrl+]~    Follow local .md link, #anchor or external URL
-  ~Ctrl+Y~           Copy fenced code block to clipboard
-  ~Space~            Fold/unfold code block ([СВЁРНУТО] banner)
   ~Backspace~        Go back and restore cursor/scroll position
   ~R, F5~            Reload source file for the current window width
 
@@ -33,7 +31,13 @@ with 24-bit TrueColor highlighting.
   #| a | b |#        GFM tables with box-drawing borders
   #[text](url)#      Links, footnotes #[^id]#, #[text][ref]#, #<https://>#
   #![alt](url)#      Images and single-/multiline #<img># tags
-  #```lang#          Fenced code blocks (#```# / #~~~~~~#):
+
+ #Fenced code blocks#
+  ~Space~            Fold or unfold block under cursor
+                     (#[СВЁРНУТО]# banner with line counter)
+  ~Ctrl+Y~           Copy raw block text to clipboard
+                     (works on folded banners too)
+  #```# / #~~~~~~#   Supported highlighting languages:
                      #bash, sh, zsh, powershell, php, json, jsonc,#
                      #js, ts, python, c, cpp, sql, ini, conf, toml,#
                      #yaml, diff, patch, xml, html, svg#
