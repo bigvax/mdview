@@ -876,7 +876,7 @@ static void paint_hex_swatches(const ViewEntry *ent, int line_no) {
         unsigned char g = (unsigned char)((rgb >> 8) & 0xFF);
         unsigned char b = (unsigned char)(rgb & 0xFF);
         int luma = 299 * (int)r + 587 * (int)g + 114 * (int)b;
-        unsigned char fg = (luma >= 128000) ? 0x00 : 0xFF;
+        unsigned char fg = (luma > 128000) ? 0x00 : 0xFF;
         if (luma < 24000) {
             if (r < 0x26) r = 0x26;
             if (g < 0x26) g = 0x26;
@@ -890,7 +890,7 @@ static void paint_hex_swatches(const ViewEntry *ent, int line_no) {
         etc.Base.ColorItem = 0;
         etc.Base.StartPos = sc;
         etc.Base.EndPos = sc + 6;
-        etc.Base.Color = (luma >= 128000) ? 0xF0 : 0x0F;
+        etc.Base.Color = (luma > 128000) ? 0xF0 : 0x0F;
         etc.TrueColor.Fore.R = fg;
         etc.TrueColor.Fore.G = fg;
         etc.TrueColor.Fore.B = fg;
