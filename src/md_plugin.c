@@ -464,6 +464,56 @@ static int open_external_url_on_line(const ViewEntry *ent, int line_no, int cur_
     return 1;
 }
 
+static int toggle_all_code_folds(ViewEntry *ent, int cur_line, int top_line) {
+    if (!ent || !ent->orig_path || ent->doc.code_blocks_len == 0) return 0;
+    size_t n = ent->doc.code_blocks_len;
+    unsigned char *nf = realloc(ent->folded, n);
+    if (!nf) return 0;
+    for (size_t i = ent->folded_len; i < n; i++) {
+        const MdCodeBlock *cb = &ent->doc.code_blocks[i];
+        nf[i] = (unsigned char)(cb->start_line == cb->end_line &&
+                                cb->text && strchr(cb->text, 0x0A) != NULL);
+    }
+    ent->folded = nf;
+    ent->folded_len = n;
+
+    int any_open = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (ent->folded[i] != 1) { any_open = 1; break; }
+    }
+    memset(ent->folded, any_open ? 1 : 2, n);
+
+    int hit = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (ent->doc.code_blocks[i].start_line <= cur_line) hit = (int)i;
+    }
+    int screen_off = ent->doc.code_blocks[hit].start_line - top_line;
+    if (screen_off < 0) screen_off = 0;
+
+    free(g_next_folded);
+    g_next_folded = malloc(n);
+    if (g_next_folded) {
+        memcpy(g_next_folded, ent->folded, n);
+        g_next_folded_len = n;
+    } else {
+        g_next_folded_len = 0;
+    }
+    g_next_cb_idx = hit;
+    g_next_cb_off = screen_off;
+
+    char *src = strdup(ent->orig_path);
+    if (!src) return 0;
+    struct EditorInfo ei;
+    memset(&ei, 0, sizeof(ei));
+    int w = 72;
+    if (g_info.EditorControl(ECTL_GETINFO, &ei) && ei.WindowSizeX > 48) {
+        w = ei.WindowSizeX - 7;
+    }
+    view_from_file_width(src, w);
+    free(src);
+    return 1;
+}
+
 static int toggle_code_fold_at_line(ViewEntry *ent, int line_no, int top_line) {
     if (!ent || !ent->orig_path || !ent->orig_path[0]) return 0;
     int hit = -1;
@@ -479,11 +529,27 @@ static int toggle_code_fold_at_line(ViewEntry *ent, int line_no, int top_line) {
     if (need > ent->folded_len) {
         unsigned char *nf = realloc(ent->folded, need);
         if (!nf) return 0;
-        memset(nf + ent->folded_len, 0, need - ent->folded_len);
+        for (size_t i = ent->folded_len; i < need; i++) {
+            const MdCodeBlock *cb = &ent->doc.code_blocks[i];
+            const char *st = (cb->start_line >= 0 && (size_t)cb->start_line < ent->doc.lines_len)
+                                 ? ent->doc.lines[cb->start_line].utf8
+                                 : NULL;
+            int is_banner = (st && strstr(st, "[Space") != NULL) ||
+                            (cb->start_line == cb->end_line && cb->text && strchr(cb->text, 0x0A) != NULL);
+            nf[i] = (unsigned char)(is_banner ? 1 : 2);
+        }
         ent->folded = nf;
         ent->folded_len = need;
     }
-    ent->folded[hit] = (unsigned char)(!ent->folded[hit]);
+    {
+        const MdCodeBlock *hcb = &ent->doc.code_blocks[hit];
+        const char *hst = (hcb->start_line >= 0 && (size_t)hcb->start_line < ent->doc.lines_len)
+                              ? ent->doc.lines[hcb->start_line].utf8
+                              : NULL;
+        int currently_folded = (hst && strstr(hst, "[Space") != NULL) ||
+                               (hcb->start_line == hcb->end_line && hcb->text && strchr(hcb->text, 0x0A) != NULL);
+        ent->folded[hit] = (unsigned char)(currently_folded ? 2 : 1);
+    }
     int anchor_line = ent->doc.code_blocks[hit].start_line;
     int screen_off = anchor_line - top_line;
     if (screen_off < 0) screen_off = 0;
@@ -922,61 +988,114 @@ static void paint_hover_link(const ViewEntry *ent, int line_no, int cur_col) {
     g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
 }
 
+static void paint_one_swatch(const char *line, const char *tok, size_t tok_len,
+                             unsigned char r, unsigned char g, unsigned char b) {
+    int luma = 299 * (int)r + 587 * (int)g + 114 * (int)b;
+    unsigned char fg = (luma > 128000) ? 0x00 : 0xFF;
+    if (luma < 24000) {
+        if (r < 0x26) r = 0x26;
+        if (g < 0x26) g = 0x26;
+        if (b < 0x26) b = 0x26;
+    }
+    int sc = utf8_char_offset(line, tok);
+    struct EditorTrueColor etc;
+    memset(&etc, 0, sizeof(etc));
+    etc.Base.StringNumber = -1;
+    etc.Base.ColorItem = 0;
+    etc.Base.StartPos = sc;
+    etc.Base.EndPos = sc + (int)tok_len - 1;
+    etc.Base.Color = (luma > 128000) ? 0xF0 : 0x0F;
+    etc.TrueColor.Fore.R = fg;
+    etc.TrueColor.Fore.G = fg;
+    etc.TrueColor.Fore.B = fg;
+    etc.TrueColor.Fore.Flags = 1;
+    etc.TrueColor.Back.R = r;
+    etc.TrueColor.Back.G = g;
+    etc.TrueColor.Back.B = b;
+    etc.TrueColor.Back.Flags = 1;
+    (void)etc;
+}
+
+static void emit_swatch(int line_no, const char *line, const char *tok, size_t tok_len,
+                        unsigned char r, unsigned char g, unsigned char b) {
+    int luma = 299 * (int)r + 587 * (int)g + 114 * (int)b;
+    unsigned char fg = (luma > 128000) ? 0x00 : 0xFF;
+    if (luma < 24000) {
+        if (r < 0x26) r = 0x26;
+        if (g < 0x26) g = 0x26;
+        if (b < 0x26) b = 0x26;
+    }
+    int sc = utf8_char_offset(line, tok);
+    struct EditorTrueColor etc;
+    memset(&etc, 0, sizeof(etc));
+    etc.Base.StringNumber = line_no;
+    etc.Base.ColorItem = 0;
+    etc.Base.StartPos = sc;
+    etc.Base.EndPos = sc + (int)tok_len - 1;
+    etc.Base.Color = (luma > 128000) ? 0xF0 : 0x0F;
+    etc.TrueColor.Fore.R = fg;
+    etc.TrueColor.Fore.G = fg;
+    etc.TrueColor.Fore.B = fg;
+    etc.TrueColor.Fore.Flags = 1;
+    etc.TrueColor.Back.R = r;
+    etc.TrueColor.Back.G = g;
+    etc.TrueColor.Back.B = b;
+    etc.TrueColor.Back.Flags = 1;
+    g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
+}
+
 static void paint_hex_swatches(const ViewEntry *ent, int line_no) {
     if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return;
     const char *line = ent->doc.lines[line_no].utf8;
     if (!line) return;
+    (void)paint_one_swatch;
 
     const char *q = line;
-    while ((q = strchr(q, '#')) != NULL) {
-        if (q > line && isxdigit((unsigned char)q[-1])) {
-            q++;
-            continue;
-        }
-        int ok = 1;
-        for (int i = 1; i <= 6; i++) {
-            if (!isxdigit((unsigned char)q[i])) {
-                ok = 0;
-                break;
+    while (*q) {
+        if (*q == '#' && (q == line || !isxdigit((unsigned char)q[-1]))) {
+            size_t hd = 0;
+            while (isxdigit((unsigned char)q[1 + hd])) hd++;
+            if (hd == 6) {
+                char hex[7];
+                memcpy(hex, q + 1, 6);
+                hex[6] = 0;
+                unsigned long rgb = strtoul(hex, NULL, 16);
+                emit_swatch(line_no, line, q, 7,
+                            (unsigned char)((rgb >> 16) & 0xFF),
+                            (unsigned char)((rgb >> 8) & 0xFF),
+                            (unsigned char)(rgb & 0xFF));
+                q += 7;
+                continue;
+            }
+            if (hd == 3) {
+                char hex[7] = { q[1], q[1], q[2], q[2], q[3], q[3], 0 };
+                unsigned long rgb = strtoul(hex, NULL, 16);
+                emit_swatch(line_no, line, q, 4,
+                            (unsigned char)((rgb >> 16) & 0xFF),
+                            (unsigned char)((rgb >> 8) & 0xFF),
+                            (unsigned char)(rgb & 0xFF));
+                q += 4;
+                continue;
             }
         }
-        if (!ok || isxdigit((unsigned char)q[7])) {
-            q++;
-            continue;
+        if (q[0] == '0' && (q[1] == 'x' || q[1] == 'X') &&
+            (q == line || !isalnum((unsigned char)q[-1]))) {
+            size_t hd = 0;
+            while (isxdigit((unsigned char)q[2 + hd])) hd++;
+            if (hd == 6) {
+                char hex[7];
+                memcpy(hex, q + 2, 6);
+                hex[6] = 0;
+                unsigned long rgb = strtoul(hex, NULL, 16);
+                emit_swatch(line_no, line, q, 8,
+                            (unsigned char)((rgb >> 16) & 0xFF),
+                            (unsigned char)((rgb >> 8) & 0xFF),
+                            (unsigned char)(rgb & 0xFF));
+                q += 8;
+                continue;
+            }
         }
-        char hex[7];
-        memcpy(hex, q + 1, 6);
-        hex[6] = 0;
-        unsigned long rgb = strtoul(hex, NULL, 16);
-        unsigned char r = (unsigned char)((rgb >> 16) & 0xFF);
-        unsigned char g = (unsigned char)((rgb >> 8) & 0xFF);
-        unsigned char b = (unsigned char)(rgb & 0xFF);
-        int luma = 299 * (int)r + 587 * (int)g + 114 * (int)b;
-        unsigned char fg = (luma > 128000) ? 0x00 : 0xFF;
-        if (luma < 24000) {
-            if (r < 0x26) r = 0x26;
-            if (g < 0x26) g = 0x26;
-            if (b < 0x26) b = 0x26;
-        }
-
-        int sc = utf8_char_offset(line, q);
-        struct EditorTrueColor etc;
-        memset(&etc, 0, sizeof(etc));
-        etc.Base.StringNumber = line_no;
-        etc.Base.ColorItem = 0;
-        etc.Base.StartPos = sc;
-        etc.Base.EndPos = sc + 6;
-        etc.Base.Color = (luma > 128000) ? 0xF0 : 0x0F;
-        etc.TrueColor.Fore.R = fg;
-        etc.TrueColor.Fore.G = fg;
-        etc.TrueColor.Fore.B = fg;
-        etc.TrueColor.Fore.Flags = 1;
-        etc.TrueColor.Back.R = r;
-        etc.TrueColor.Back.G = g;
-        etc.TrueColor.Back.B = b;
-        etc.TrueColor.Back.Flags = 1;
-        g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
-        q += 7;
+        q++;
     }
 }
 
@@ -1122,6 +1241,16 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
                     free(src);
                     return 1;
                 }
+            }
+        }
+    }
+    if (ke->wVirtualKeyCode == VK_SPACE && shift && !alt && !ctrl) {
+        struct EditorInfo ei;
+        memset(&ei, 0, sizeof(ei));
+        if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
+            ViewEntry *ent = find_by_id(ei.EditorID);
+            if (ent && toggle_all_code_folds(ent, ei.CurLine, ei.TopScreenLine)) {
+                return 1;
             }
         }
     }

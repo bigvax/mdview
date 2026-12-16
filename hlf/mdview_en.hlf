@@ -35,6 +35,7 @@ with 24-bit TrueColor highlighting.
  #Fenced code blocks#
   ~Space~            Fold or unfold block under cursor
                      ([СВЁРНУТО] banner with line counter)
+  ~Shift+Space~      Fold or unfold all blocks at once
   ~Ctrl+Y~           Copy raw block text to clipboard
                      (works on folded banners too)
 

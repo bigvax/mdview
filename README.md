@@ -4,7 +4,7 @@
 
 Нативный C-плагин (`mdview.far-plug-wide`) для просмотра Markdown в `far2l`. Рендерит разметку в отдельный буфер и сам раскрашивает все блочные и строчные элементы через `ECTL_ADDTRUECOLOR`.
 
-Текущая версия: **1.8**.
+Текущая версия: **1.9**.
 
 Документация: [Подробное руководство](doc/README.md) • [История изменений](doc/CHANGELOG.md)
 
@@ -32,7 +32,7 @@ make install
 ### Установка из готового архива
 
 ```bash
-sudo tar -xzf mdview-1.8-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
+sudo tar -xzf mdview-1.9-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
 ```
 
 После распаковки перезапустите `far2l`.

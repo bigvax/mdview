@@ -35,6 +35,7 @@ $ #Просмотр Markdown (mdview)#
  #Блоки кода (fenced)#
   ~Space~            Свернуть или развернуть блок под курсором
                      (плашка [СВЁРНУТО] со счётчиком строк)
+  ~Shift+Space~      Свернуть или развернуть все блоки разом
   ~Ctrl+Y~           Скопировать исходный текст блока в буфер
                      (работает и на свёрнутой плашке)
 
@@ -56,5 +57,5 @@ $ #Просмотр Markdown (mdview)#
   h1–h6, bg, code, th, pipe, frame
   strong, em, link, url, strike, dim, task, done
   code_body, code_str, code_cmt, code_flag,
-  code_kw, code_var, code_op, hover, hover_url, fold,
+  code_kw, code_var, code_op, hover, hover_url, fold, fold_auto, tab_size,
   fg0–fg15, bg0–bg15
