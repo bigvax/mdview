@@ -15,6 +15,9 @@ typedef struct ViewEntry {
     char *path;
     char *orig_path;
     char *base_dir;
+    char *pending_anchor;
+    int pending_line;
+    int pending_top;
     int editor_id;
     MdDoc doc;
     struct ViewEntry *next;
@@ -23,24 +26,40 @@ typedef struct ViewEntry {
 static struct PluginStartupInfo g_info;
 #define MDVIEW_HIST_MAX 64
 static ViewEntry *g_entries = NULL;
-static char *g_history[MDVIEW_HIST_MAX];
+typedef struct HistItem {
+    char *path;
+    int cur_line;
+    int top_line;
+} HistItem;
+
+static HistItem g_history[MDVIEW_HIST_MAX];
 static size_t g_history_len = 0;
 
-static void history_push(const char *path) {
+static void history_push(const char *path, int cur_line, int top_line) {
     if (!path || !*path) return;
-    if (g_history_len > 0 && strcmp(g_history[g_history_len - 1], path) == 0) return;
+    if (g_history_len > 0 && strcmp(g_history[g_history_len - 1].path, path) == 0) {
+        g_history[g_history_len - 1].cur_line = cur_line;
+        g_history[g_history_len - 1].top_line = top_line;
+        return;
+    }
     if (g_history_len == MDVIEW_HIST_MAX) {
-        free(g_history[0]);
+        free(g_history[0].path);
         memmove(g_history, g_history + 1, (MDVIEW_HIST_MAX - 1) * sizeof(*g_history));
         g_history_len--;
     }
     char *dup = strdup(path);
-    if (dup) g_history[g_history_len++] = dup;
+    if (dup) {
+        g_history[g_history_len].path = dup;
+        g_history[g_history_len].cur_line = cur_line;
+        g_history[g_history_len].top_line = top_line;
+        g_history_len++;
+    }
 }
 
-static char *history_pop(void) {
-    if (g_history_len == 0) return NULL;
-    return g_history[--g_history_len];
+static int history_pop(HistItem *out) {
+    if (g_history_len == 0) return 0;
+    *out = g_history[--g_history_len];
+    return 1;
 }
 
 static int has_md_ext(const char *path) {
@@ -149,6 +168,7 @@ static void remove_entry(ViewEntry *target) {
             free(target->path);
             free(target->orig_path);
             free(target->base_dir);
+            free(target->pending_anchor);
             md_doc_free(&target->doc);
             free(target);
             return;
@@ -194,6 +214,8 @@ static void open_view_buffer(const char *orig_name, char **lines, size_t count, 
     } else {
         ent->base_dir = strdup(".");
     }
+    ent->pending_line = -1;
+    ent->pending_top = -1;
     ent->editor_id = -1;
     if (!ent->path ||
         md_render_doc((const char *const *)lines, count, win_w,
@@ -201,6 +223,7 @@ static void open_view_buffer(const char *orig_name, char **lines, size_t count, 
         free(ent->path);
         free(ent->orig_path);
         free(ent->base_dir);
+        free(ent->pending_anchor);
         md_doc_free(&ent->doc);
         free(ent);
         return;
@@ -211,6 +234,7 @@ static void open_view_buffer(const char *orig_name, char **lines, size_t count, 
         free(ent->path);
         free(ent->orig_path);
         free(ent->base_dir);
+        free(ent->pending_anchor);
         md_doc_free(&ent->doc);
         free(ent);
         return;
@@ -302,46 +326,98 @@ static void view_from_file(const char *path) {
     view_from_file_width(path, 96);
 }
 
-static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col) {
+static int find_doc_anchor_line(const MdDoc *doc, const char *slug) {
+    if (!doc || !slug || !slug[0]) return -1;
+    for (size_t i = 0; i < doc->anchors_len; i++) {
+        if (strcasecmp(doc->anchors[i].slug, slug) == 0) {
+            return doc->anchors[i].line;
+        }
+    }
+    return -1;
+}
+
+static void editor_jump_line(int line_no, int top_line) {
+    struct EditorSetPosition esp;
+    memset(&esp, 0, sizeof(esp));
+    esp.CurLine = (line_no >= 0) ? line_no : 0;
+    esp.CurPos = 0;
+    esp.CurTabPos = -1;
+    esp.TopScreenLine = (top_line >= 0) ? top_line : esp.CurLine;
+    esp.LeftPos = 0;
+    esp.Overtype = -1;
+    g_info.EditorControl(ECTL_SETPOSITION, &esp);
+}
+
+static void set_pending_target(const char *src_path, const char *anchor, int line_no, int top_line) {
+    char *canon = canonical_path_dup(src_path);
+    for (ViewEntry *e = g_entries; e; e = e->next) {
+        if (e->orig_path && canon && strcmp(e->orig_path, canon) == 0) {
+            free(e->pending_anchor);
+            e->pending_anchor = (anchor && anchor[0]) ? strdup(anchor) : NULL;
+            e->pending_line = line_no;
+            e->pending_top = top_line;
+        }
+    }
+    free(canon);
+}
+
+static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col, int top_line) {
     if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return 0;
     const char *line = ent->doc.lines[line_no].utf8;
     if (!line) return 0;
 
-    char chosen[PATH_MAX];
-    chosen[0] = '\0';
+    char chosen_file[PATH_MAX] = { 0 };
+    char chosen_frag[256] = { 0 };
     const char *scan = line;
     while ((scan = strchr(scan, '(')) != NULL) {
         const char *close = strchr(scan + 1, ')');
         if (!close) break;
         size_t len = (size_t)(close - (scan + 1));
-        if (len > 0 && len < sizeof(chosen)) {
+        if (len > 0 && len < PATH_MAX) {
             char raw[PATH_MAX];
             memcpy(raw, scan + 1, len);
-            raw[len] = '\0';
+            raw[len] = 0;
+            char frag[256] = { 0 };
             char *hash = strchr(raw, '#');
-            if (hash) *hash = '\0';
+            if (hash) {
+                snprintf(frag, sizeof(frag), "%s", hash + 1);
+                *hash = 0;
+            }
             int is_remote = (strstr(raw, "://") != NULL) ||
                             (strncasecmp(raw, "mailto:", 7) == 0);
-            if (!is_remote && has_md_ext(raw)) {
-                int start_col = (int)(scan - line);
-                int end_col = (int)(close - line);
-                if (cur_col >= start_col && cur_col <= end_col) {
-                    strcpy(chosen, raw);
+            int valid = !is_remote && ((raw[0] == 0 && frag[0] != 0) || has_md_ext(raw));
+            if (valid) {
+                int sc = (int)(scan - line);
+                int ec = (int)(close - line);
+                if (cur_col >= sc && cur_col <= ec) {
+                    strcpy(chosen_file, raw);
+                    strcpy(chosen_frag, frag);
                     break;
                 }
-                if (chosen[0] == '\0') strcpy(chosen, raw);
+                if (chosen_file[0] == 0 && chosen_frag[0] == 0) {
+                    strcpy(chosen_file, raw);
+                    strcpy(chosen_frag, frag);
+                }
             }
         }
         scan = close + 1;
     }
-    if (chosen[0] == '\0') return 0;
+    if (chosen_file[0] == 0 && chosen_frag[0] == 0) return 0;
+
+    if (chosen_file[0] == 0) {
+        int dst = find_doc_anchor_line(&ent->doc, chosen_frag);
+        if (dst < 0) return 0;
+        if (ent->orig_path) history_push(ent->orig_path, line_no, top_line);
+        editor_jump_line(dst, dst);
+        return 1;
+    }
 
     char target[PATH_MAX];
-    if (chosen[0] == '/') {
-        snprintf(target, sizeof(target), "%s", chosen);
+    if (chosen_file[0] == '/') {
+        snprintf(target, sizeof(target), "%s", chosen_file);
     } else {
         const char *bdir = (ent->base_dir && ent->base_dir[0]) ? ent->base_dir : ".";
-        int n = snprintf(target, sizeof(target), "%s/%s", bdir, chosen);
+        int n = snprintf(target, sizeof(target), "%s/%s", bdir, chosen_file);
         if (n < 0 || (size_t)n >= sizeof(target)) return 0;
     }
     char *canon_target = canonical_path_dup(target);
@@ -351,11 +427,55 @@ static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col) {
         free(canon_target);
         return 0;
     }
-    if (ent->orig_path && strcmp(ent->orig_path, open_p) != 0) {
-        history_push(ent->orig_path);
-    }
+    if (ent->orig_path) history_push(ent->orig_path, line_no, top_line);
     view_from_file(open_p);
+    set_pending_target(open_p, chosen_frag, -1, -1);
     free(canon_target);
+    return 1;
+}
+
+static int show_toc_menu(ViewEntry *ent, int cur_line, int top_line) {
+    if (!ent || ent->doc.anchors_len == 0) return 0;
+    size_t n = ent->doc.anchors_len;
+    struct FarMenuItem *items = calloc(n, sizeof(*items));
+    wchar_t **wtexts = calloc(n, sizeof(*wtexts));
+    if (!items || !wtexts) {
+        free(items);
+        free(wtexts);
+        return 0;
+    }
+
+    int active_idx = 0;
+    for (size_t i = 0; i < n; i++) {
+        const MdAnchor *a = &ent->doc.anchors[i];
+        int indent = (a->level > 1) ? (a->level - 1) * 2 : 0;
+        if (indent > 10) indent = 10;
+        char label[256];
+        memset(label, ' ', (size_t)indent);
+        const char *ttl = (a->title && a->title[0]) ? a->title : a->slug;
+        snprintf(label + indent, sizeof(label) - (size_t)indent, "%s", ttl);
+        wtexts[i] = utf8_to_wchar_dup(label);
+        items[i].Text = wtexts[i] ? wtexts[i] : L"";
+        if (a->line <= cur_line) active_idx = (int)i;
+    }
+    items[active_idx].Selected = 1;
+
+    MdLang lang = md_detect_lang();
+    const wchar_t *hdr = (lang == MD_LANG_RU) ? L"Оглавление"
+                       : (lang == MD_LANG_PL) ? L"Spis treści"
+                       : L"Table of contents";
+    int picked = g_info.Menu(g_info.ModuleNumber, -1, -1, 0,
+                             FMENU_WRAPMODE | FMENU_AUTOHIGHLIGHT,
+                             hdr, NULL, L"Contents", NULL, NULL, items, (int)n);
+    if (picked >= 0 && (size_t)picked < n) {
+        if (ent->orig_path) history_push(ent->orig_path, cur_line, top_line);
+        int dst = ent->doc.anchors[picked].line;
+        editor_jump_line(dst, dst);
+    }
+
+    for (size_t i = 0; i < n; i++) free(wtexts[i]);
+    free(wtexts);
+    free(items);
     return 1;
 }
 
@@ -430,6 +550,19 @@ SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int open_from, INT_PTR item) {
     return INVALID_HANDLE_VALUE;
 }
 
+static void update_mdview_keybar(void) {
+    static struct KeyBarTitles kb;
+    static int inited = 0;
+    if (!inited) {
+        MdLang lang = md_detect_lang();
+        kb.Titles[5] = (lang == MD_LANG_RU) ? L"Оглавл"
+                     : (lang == MD_LANG_PL) ? L"Spis"
+                     : L"TOC";
+        inited = 1;
+    }
+    g_info.EditorControl(ECTL_SETKEYBAR, &kb);
+}
+
 SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
     (void)param;
     if (!g_entries) return 0;
@@ -451,20 +584,26 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
             ent = find_by_path(fn);
             if (ent) {
                 ent->editor_id = ei.EditorID;
-                struct EditorSetPosition esp;
-                memset(&esp, 0, sizeof(esp));
-                esp.CurLine = 0;
-                esp.CurPos = 0;
-                esp.CurTabPos = -1;
-                esp.TopScreenLine = 0;
-                esp.LeftPos = 0;
-                esp.Overtype = -1;
-                g_info.EditorControl(ECTL_SETPOSITION, &esp);
+                int dst_line = 0, dst_top = 0;
+                if (ent->pending_line >= 0) {
+                    dst_line = ent->pending_line;
+                    dst_top = (ent->pending_top >= 0) ? ent->pending_top : dst_line;
+                    ent->pending_line = -1;
+                    ent->pending_top = -1;
+                } else if (ent->pending_anchor) {
+                    int al = find_doc_anchor_line(&ent->doc, ent->pending_anchor);
+                    if (al >= 0) { dst_line = al; dst_top = al; }
+                    free(ent->pending_anchor);
+                    ent->pending_anchor = NULL;
+                }
+                editor_jump_line(dst_line, dst_top);
             }
             free(fn);
         }
     }
     if (!ent) return 0;
+
+    update_mdview_keybar();
 
     int first = ei.TopScreenLine;
     int last = first + ei.WindowSizeY;
@@ -527,14 +666,44 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
             }
         }
     }
+    if (ke->wVirtualKeyCode == VK_F1 && !alt && !ctrl && !shift) {
+        struct EditorInfo ei;
+        memset(&ei, 0, sizeof(ei));
+        if (g_info.EditorControl(ECTL_GETINFO, &ei) && find_by_id(ei.EditorID)) {
+            wchar_t hdir[PATH_MAX];
+            wcsncpy(hdir, g_info.ModuleName, PATH_MAX - 1);
+            hdir[PATH_MAX - 1] = 0;
+            wchar_t *sl = wcsrchr(hdir, L'/');
+            if (sl) *sl = 0;
+            g_info.ShowHelp(hdir, L"Contents", FHELP_SELFHELP);
+            return 1;
+        }
+    }
+    if (ke->wVirtualKeyCode == VK_F6 && !alt && !ctrl && !shift) {
+        struct EditorInfo ei;
+        memset(&ei, 0, sizeof(ei));
+        if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
+            ViewEntry *ent = find_by_id(ei.EditorID);
+            if (ent && show_toc_menu(ent, ei.CurLine, ei.TopScreenLine)) {
+                return 1;
+            }
+        }
+    }
     if (ke->wVirtualKeyCode == VK_BACK && !alt && !ctrl && !shift) {
         struct EditorInfo ei;
         memset(&ei, 0, sizeof(ei));
         if (g_info.EditorControl(ECTL_GETINFO, &ei) && find_by_id(ei.EditorID)) {
-            char *prev = history_pop();
-            if (prev) {
-                view_from_file(prev);
-                free(prev);
+            HistItem prev = { 0 };
+            if (history_pop(&prev)) {
+                ViewEntry *cur_ent = find_by_id(ei.EditorID);
+                if (cur_ent && cur_ent->orig_path &&
+                    strcmp(cur_ent->orig_path, prev.path) == 0) {
+                    editor_jump_line(prev.cur_line, prev.top_line);
+                } else {
+                    view_from_file(prev.path);
+                    set_pending_target(prev.path, NULL, prev.cur_line, prev.top_line);
+                }
+                free(prev.path);
                 return 1;
             }
         }
@@ -545,7 +714,7 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
         memset(&ei, 0, sizeof(ei));
         if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
             ViewEntry *ent = find_by_id(ei.EditorID);
-            if (ent && follow_local_md_link(ent, ei.CurLine, ei.CurPos)) {
+            if (ent && follow_local_md_link(ent, ei.CurLine, ei.CurPos, ei.TopScreenLine)) {
                 return 1;
             }
         }
@@ -568,5 +737,5 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
 
 SHAREDSYMBOL void WINAPI ExitFARW(void) {
     while (g_entries) remove_entry(g_entries);
-    while (g_history_len > 0) free(g_history[--g_history_len]);
+    while (g_history_len > 0) free(g_history[--g_history_len].path);
 }

@@ -19,10 +19,19 @@ typedef struct MdLine {
     size_t spans_cap;
 } MdLine;
 
+typedef struct MdAnchor {
+    char *slug;
+    char *title;
+    int level;
+    int line;
+} MdAnchor;
+
 typedef struct MdDoc {
     MdLine *lines;
     size_t lines_len;
     size_t lines_cap;
+    MdAnchor *anchors;
+    size_t anchors_len;
     unsigned char *painted;
 } MdDoc;
 

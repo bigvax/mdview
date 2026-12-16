@@ -1,6 +1,6 @@
 # Подробная документация mdview
 
-`mdview` (`mdview.far-plug-wide`) — нативный C-плагин для файлового менеджера `far2l`, предназначенный для автономного просмотра файлов Markdown без Lua, Colorer и внешних XML/HRC-схем.
+`mdview` (`mdview.far-plug-wide`) — нативный C-плагин для файлового менеджера `far2l`, предназначенный для автономного просмотра файлов Markdown.
 
 История изменений ведётся в [CHANGELOG.md](CHANGELOG.md).
 
@@ -37,7 +37,7 @@ make clean                       # удаление каталога build/
 ### Установка из готового архива
 
 ```bash
-sudo tar -xzf mdview-1.5-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
+sudo tar -xzf mdview-1.6-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
 ```
 
 После распаковки перезапустите `far2l`.

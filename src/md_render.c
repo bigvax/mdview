@@ -800,7 +800,7 @@ static void parse_inline(const char *s, size_t len, uint16_t cur_style,
                     const char *url = refs_lookup(rk, rkl);
                     if (url) {
                         parse_inline(t, tlen, ST_LINK, lbl, out);
-                        if (*url && url[0] != '#') {
+                        if (*url) {
                             st_append_cstr(out, " (", ST_URL);
                             st_append_cstr(out, url, ST_URL);
                             st_append_cstr(out, ")", ST_URL);
@@ -1788,6 +1788,76 @@ static size_t strip_closing_li(char *buf, size_t len) {
     return len;
 }
 
+static char *make_heading_slug(const char *utf8, size_t len, const MdDoc *doc) {
+    Buf b = { 0 };
+    size_t bi = 0;
+    int prev_dash = 0;
+    while (bi < len) {
+        uint32_t cp = 0;
+        size_t adv = utf8_next(utf8 + bi, len - bi, &cp);
+        if (adv == 0) break;
+        bi += adv;
+        if (cp >= 'A' && cp <= 'Z') cp += 32;
+        else if (cp >= 0x0410 && cp <= 0x042F) cp += 0x20;
+        else if (cp == 0x0401) cp = 0x0451;
+        int is_word = (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') ||
+                      cp == '_' || (cp >= 0x0430 && cp <= 0x044F) || cp == 0x0451;
+        if (is_word) {
+            if (cp < 0x80) {
+                buf_putc(&b, (char)cp);
+            } else {
+                buf_putc(&b, (char)(0xC0 | (cp >> 6)));
+                buf_putc(&b, (char)(0x80 | (cp & 0x3F)));
+            }
+            prev_dash = 0;
+        } else if ((cp == ' ' || cp == 0x09 || cp == '-') && b.len > 0 && !prev_dash) {
+            buf_putc(&b, '-');
+            prev_dash = 1;
+        }
+    }
+    while (b.len > 0 && b.data[b.len - 1] == '-') b.len--;
+    if (b.len == 0) {
+        buf_free(&b);
+        return strdup("");
+    }
+    buf_putc(&b, 0);
+    int dup = 0;
+    for (size_t i = 0; i < doc->anchors_len; i++) {
+        if (strcmp(doc->anchors[i].slug, b.data) == 0) dup++;
+    }
+    if (dup == 0) return b.data;
+    size_t cap = b.len + 16;
+    char *out = malloc(cap);
+    if (out) snprintf(out, cap, "%s-%d", b.data, dup);
+    buf_free(&b);
+    return out;
+}
+
+static void doc_add_anchor(MdDoc *doc, const char *utf8, size_t len, int level, int line_no) {
+    char *slug = make_heading_slug(utf8, len, doc);
+    if (!slug || !slug[0]) {
+        free(slug);
+        return;
+    }
+    char *title = strndup(utf8, len);
+    if (!title) {
+        free(slug);
+        return;
+    }
+    MdAnchor *np = realloc(doc->anchors, (doc->anchors_len + 1) * sizeof(*np));
+    if (!np) {
+        free(slug);
+        free(title);
+        return;
+    }
+    doc->anchors = np;
+    doc->anchors[doc->anchors_len].slug = slug;
+    doc->anchors[doc->anchors_len].title = title;
+    doc->anchors[doc->anchors_len].level = level;
+    doc->anchors[doc->anchors_len].line = line_no;
+    doc->anchors_len++;
+}
+
 int md_render_doc(const char *const *src_lines,
                   size_t src_count,
                   int width,
@@ -1920,6 +1990,8 @@ int md_render_doc(const char *const *src_lines,
                 StyledText st = { 0 };
                 parse_inline(txt, tlen, ST_PLAIN, lbl, &st);
                 uint8_t ha = heads[lvl - 1];
+                int hline = (int)out->lines_len;
+                doc_add_anchor(out, st.text.data ? st.text.data : "", st.text.len, lvl, hline);
                 g_cur_head_ck = CK_H1 + (lvl - 1);
                 emit_wrapped_styled(out, &st, width, " ", " ",
                                     ST_PLAIN, pal, ha, 0, 0, 0);
@@ -2287,6 +2359,11 @@ void md_doc_free(MdDoc *doc) {
         free(doc->lines[i].utf8);
         free(doc->lines[i].spans);
     }
+    for (size_t i = 0; i < doc->anchors_len; i++) {
+        free(doc->anchors[i].slug);
+        free(doc->anchors[i].title);
+    }
+    free(doc->anchors);
     free(doc->lines);
     free(doc->painted);
     memset(doc, 0, sizeof(*doc));
