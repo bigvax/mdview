@@ -17,6 +17,7 @@ with 24-bit TrueColor highlighting.
   ~F7~               Standard far2l editor search
   ~Enter, Ctrl+]~    Follow local .md link, #anchor or external URL
   ~Ctrl+Y~           Copy fenced code block to clipboard
+  ~Space~            Fold or unfold fenced code block
   ~Backspace~        Go back and restore cursor/scroll position
   ~R, F5~            Reload source file for the current window width
 

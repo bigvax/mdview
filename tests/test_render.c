@@ -172,11 +172,34 @@ static void test_footnotes_quotes_and_diff_xml(void) {
     md_doc_free(&doc);
 }
 
+static void test_code_block_folding(void) {
+    static const char *const SRC[] = {
+        "```bash",
+        "echo one",
+        "echo two",
+        "```",
+    };
+    unsigned char flags[1] = { 1 };
+    md_set_folded_blocks(flags, 1);
+    MdDoc doc = { 0 };
+    assert(md_render_doc(SRC, sizeof(SRC) / sizeof(SRC[0]), 72,
+                         MD_LANG_RU, MD_THEME_BLUE, &doc) == 0);
+    md_set_folded_blocks(NULL, 0);
+    int fln = find_line_substr(&doc, "[СВЁРНУТО]");
+    assert(fln >= 0);
+    assert(find_line_substr(&doc, "echo one") < 0);
+    assert(doc.lines[fln].spans[0].bg_rgb == 0xD7AF00);
+    assert(doc.code_blocks_len == 1);
+    assert(strstr(doc.code_blocks[0].text, "echo two") != NULL);
+    md_doc_free(&doc);
+}
+
 int main(void) {
     test_markdown_blocks_and_inline();
     test_independent_rgb_config();
     test_html_lists();
     test_footnotes_quotes_and_diff_xml();
+    test_code_block_folding();
     puts("mdview render tests: OK");
     return 0;
 }

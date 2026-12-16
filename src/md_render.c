@@ -1877,6 +1877,18 @@ static void doc_add_anchor(MdDoc *doc, const char *utf8, size_t len, int level, 
     doc->anchors_len++;
 }
 
+static const unsigned char *g_fold_flags = NULL;
+static size_t g_fold_count = 0;
+
+void md_set_folded_blocks(const unsigned char *flags, size_t count) {
+    g_fold_flags = flags;
+    g_fold_count = count;
+}
+
+static int is_block_folded(size_t idx) {
+    return (g_fold_flags && idx < g_fold_count && g_fold_flags[idx] != 0);
+}
+
 static void doc_add_code_block(MdDoc *doc, int start_line, int end_line, const Buf *raw) {
     if (!doc || !raw) return;
     MdCodeBlock *np = realloc(doc->code_blocks, (doc->code_blocks_len + 1) * sizeof(*np));
@@ -1917,6 +1929,7 @@ int md_render_doc(const char *const *src_lines,
     refs_collect(src_lines, src_count);
     footnotes_collect(src_lines, src_count);
     int active_alert = 0;
+    size_t fence_idx = 0;
     int html_list_depth = 0;
     int html_list_ordered[16] = { 0 };
     int html_list_num[16] = { 0 };
@@ -1943,8 +1956,22 @@ int md_render_doc(const char *const *src_lines,
             const char *fp = l;
             while (*fp == ' ') fp++;
             int code_lang = detect_fence_lang(fp + flen, strlen(fp + flen));
+            size_t cur_cb_idx = fence_idx++;
+            int folded = is_block_folded(cur_cb_idx);
+            char lang_tag[48] = { 0 };
+            {
+                const char *ls = fp + flen;
+                while (*ls == ' ' || *ls == 0x09) ls++;
+                size_t ll = 0;
+                while (ls[ll] && !isspace((unsigned char)ls[ll]) && ll + 1 < sizeof(lang_tag)) {
+                    lang_tag[ll] = ls[ll];
+                    ll++;
+                }
+            }
+            size_t pre_lines = out->lines_len;
             int cb_start = (int)out->lines_len;
             Buf cb_raw = { 0 };
+            int body_line_count = 0;
             Buf hb = { 0 };
             buf_puts(&hb, l);
             int hw = str_dwidth(hb.data ? hb.data : "", hb.len);
@@ -1990,10 +2017,40 @@ int md_render_doc(const char *const *src_lines,
                 }
                 buf_free(&cb);
                 if (!is_end) {
+                    body_line_count++;
                     if (cb_raw.len > 0) buf_putc(&cb_raw, 0x0A);
                     if (raw_len > 0) buf_puts(&cb_raw, x);
                 }
                 if (is_end) break;
+            }
+            if (folded) {
+                while (out->lines_len > pre_lines) {
+                    MdLine *rm = &out->lines[--out->lines_len];
+                    free(rm->utf8);
+                    free(rm->spans);
+                }
+                char summary[160];
+                const char *unit = (lang == MD_LANG_RU) ? "строк" : "lines";
+                const char *hint = (lang == MD_LANG_RU)
+                                       ? "[Space — развернуть] "
+                                       : "[Space — unfold] ";
+                snprintf(summary, sizeof(summary), " ▸ [СВЁРНУТО] ```%s (%d %s)",
+                         lang_tag, body_line_count, unit);
+                Buf padded = { 0 };
+                buf_puts(&padded, summary);
+                int sw = str_dwidth(summary, strlen(summary));
+                int hw = str_dwidth(hint, strlen(hint));
+                while (sw + hw < width) { buf_putc(&padded, ' '); sw++; }
+                if (sw + hw <= width) buf_puts(&padded, hint);
+                else while (sw < width) { buf_putc(&padded, ' '); sw++; }
+                MdLine *fln = doc_add_line(out, padded.data ? padded.data : "", padded.len);
+                if (fln) {
+                    int tot = str_chars(fln->utf8, strlen(fln->utf8));
+                    if (tot > 0) {
+                        line_push_span_rgb(fln, 0, tot - 1, 0xE0, 0x000000, 0xD7AF00);
+                    }
+                }
+                buf_free(&padded);
             }
             int cb_end = (out->lines_len > 0) ? (int)(out->lines_len - 1) : cb_start;
             doc_add_code_block(out, cb_start, cb_end, &cb_raw);
