@@ -552,6 +552,101 @@ static int parse_ref_def(const char *line, const char **k_out, size_t *klen_out,
 
 static int fence_len(const char *s, char *out_ch);
 
+typedef struct { char *key; char *text; int num; } FootnoteItem;
+static FootnoteItem *g_notes = NULL;
+static size_t g_notes_len = 0;
+static int g_notes_next = 1;
+
+static void footnotes_clear(void) {
+    for (size_t i = 0; i < g_notes_len; i++) {
+        free(g_notes[i].key);
+        free(g_notes[i].text);
+    }
+    free(g_notes);
+    g_notes = NULL; g_notes_len = 0; g_notes_next = 1;
+}
+
+static int parse_footnote_def(const char *line, const char **k_out, size_t *kl_out, const char **t_out) {
+    const char *q = line;
+    while (*q == ' ') q++;
+    if (q[0] != '[' || q[1] != '^') return 0;
+    const char *cl = strchr(q + 2, ']');
+    if (!cl || cl == q + 2 || cl[1] != ':') return 0;
+    const char *tx = cl + 2;
+    while (*tx == ' ' || *tx == 0x09) tx++;
+    *k_out = q + 2; *kl_out = (size_t)(cl - (q + 2)); *t_out = tx;
+    return 1;
+}
+
+static void footnotes_collect(const char *const *lines, size_t cnt) {
+    footnotes_clear();
+    char fch = 0;
+    int inf = 0;
+    for (size_t i = 0; i < cnt; i++) {
+        char ech = 0;
+        int fl = fence_len(lines[i], &ech);
+        if (fl > 0) {
+            if (!inf) { inf = fl; fch = ech; }
+            else if (fl >= inf && ech == fch) inf = 0;
+            continue;
+        }
+        if (inf) continue;
+        const char *k = NULL, *tx = NULL;
+        size_t kl = 0;
+        if (parse_footnote_def(lines[i], &k, &kl, &tx)) {
+            FootnoteItem *np = realloc(g_notes, (g_notes_len + 1) * sizeof(*np));
+            if (!np) return;
+            g_notes = np;
+            g_notes[g_notes_len].key = strndup(k, kl);
+            g_notes[g_notes_len].text = strdup(tx);
+            g_notes[g_notes_len].num = 0;
+            if (g_notes[g_notes_len].key && g_notes[g_notes_len].text) g_notes_len++;
+            else { free(g_notes[g_notes_len].key); free(g_notes[g_notes_len].text); }
+        }
+    }
+}
+
+static int footnotes_use(const char *k, size_t kl) {
+    for (size_t i = 0; i < g_notes_len; i++) {
+        if (strlen(g_notes[i].key) == kl && strncasecmp(g_notes[i].key, k, kl) == 0) {
+            if (g_notes[i].num == 0) g_notes[i].num = g_notes_next++;
+            return g_notes[i].num;
+        }
+    }
+    return 0;
+}
+
+static int parse_quote_prefix(const char *line, int *depth_out, const char **rest_out) {
+    const char *q = line;
+    int d = 0;
+    for (;;) {
+        const char *t = q;
+        while (*t == ' ') t++;
+        if (*t != '>') break;
+        d++; q = t + 1;
+        if (*q == ' ') q++;
+    }
+    if (!d) return 0;
+    *depth_out = d; *rest_out = q;
+    return 1;
+}
+
+static int detect_alert_kind(const char *txt, const char **rest_out) {
+    static const char *const TAGS[5] = { "[!NOTE]", "[!TIP]", "[!IMPORTANT]", "[!WARNING]", "[!CAUTION]" };
+    const char *t = txt;
+    while (*t == ' ') t++;
+    for (int k = 0; k < 5; k++) {
+        size_t tl = strlen(TAGS[k]);
+        if (strncasecmp(t, TAGS[k], tl) == 0 && (t[tl] == 0 || isspace((unsigned char)t[tl]))) {
+            const char *r = t + tl;
+            while (*r == ' ' || *r == 0x09) r++;
+            *rest_out = r;
+            return k + 1;
+        }
+    }
+    return 0;
+}
+
 static void refs_collect(const char *const *src_lines, size_t src_count) {
     refs_clear();
     char fch = 0;
@@ -817,6 +912,19 @@ static void parse_inline(const char *s, size_t len, uint16_t cur_style,
                 st_append_cstr(out, "]", ST_DIM);
                 i = j + 1;
                 continue;
+            }
+        }
+        if (c == '[' && i + 2 < len && s[i + 1] == '^') {
+            size_t cl = i + 2;
+            while (cl < len && s[cl] != ']' && !isspace((unsigned char)s[cl])) cl++;
+            if (cl < len && cl > i + 2 && s[cl] == ']') {
+                int num = footnotes_use(s + i + 2, cl - (i + 2));
+                if (num > 0) {
+                    char tag[24];
+                    snprintf(tag, sizeof(tag), "[%d]", num);
+                    st_append_cstr(out, tag, ST_TASK);
+                    i = cl + 1; continue;
+                }
             }
         }
         if (c == '&') {
@@ -1099,7 +1207,9 @@ enum {
     CODE_LANG_PY,
     CODE_LANG_C,
     CODE_LANG_SQL,
-    CODE_LANG_INI
+    CODE_LANG_INI,
+    CODE_LANG_DIFF,
+    CODE_LANG_XML
 };
 
 static uint8_t g_code_body = 0x0B;
@@ -1137,6 +1247,11 @@ static int detect_fence_lang(const char *s, size_t len) {
         (w == 2 && strncasecmp(s, "cc", 2) == 0) ||
         (w == 3 && strncasecmp(s, "cxx", 3) == 0)) return CODE_LANG_C;
     if (w == 3 && strncasecmp(s, "sql", 3) == 0) return CODE_LANG_SQL;
+    if ((w == 4 && strncasecmp(s, "diff", 4) == 0) ||
+        (w == 5 && strncasecmp(s, "patch", 5) == 0)) return CODE_LANG_DIFF;
+    if ((w == 3 && strncasecmp(s, "xml", 3) == 0) ||
+        (w == 4 && strncasecmp(s, "html", 4) == 0) ||
+        (w == 3 && strncasecmp(s, "svg", 3) == 0)) return CODE_LANG_XML;
     if ((w == 3 && strncasecmp(s, "ini", 3) == 0) ||
         (w == 4 && strncasecmp(s, "conf", 4) == 0) ||
         (w == 4 && strncasecmp(s, "toml", 4) == 0) ||
@@ -1224,6 +1339,77 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
     if (total <= 0) return;
     if (lang == CODE_LANG_OTHER) {
         line_push_span(ln, 0, total - 1, c_body);
+        return;
+    }
+    if (lang == CODE_LANG_DIFF) {
+        uint8_t da = c_body;
+        if (raw_len >= 2 && t[0] == '@' && t[1] == '@') da = c_flag;
+        else if ((raw_len >= 3 && (memcmp(t, "+++", 3) == 0 || memcmp(t, "---", 3) == 0)) ||
+                 (raw_len >= 5 && memcmp(t, "diff ", 5) == 0) ||
+                 (raw_len >= 6 && memcmp(t, "index ", 6) == 0)) da = c_kw;
+        else if (raw_len >= 1 && t[0] == '+') da = c_str;
+        else if (raw_len >= 1 && t[0] == '-') da = c_op;
+        int rc = (raw_len > 0) ? str_chars(t, raw_len) : 0;
+        if (rc > 0) line_push_span(ln, 0, rc - 1, da);
+        if (rc < total) line_push_span(ln, rc, total - 1, c_body);
+        return;
+    }
+    if (lang == CODE_LANG_XML) {
+        size_t bi = 0;
+        int ci = 0, in_tag = 0;
+        while (bi < raw_len) {
+            char c = t[bi];
+            if (c == '<' && bi + 3 < raw_len && memcmp(t + bi, "<!--", 4) == 0) {
+                size_t j = bi + 4;
+                while (j + 2 < raw_len && memcmp(t + j, "-->", 3) != 0) j++;
+                size_t eb = (j + 2 < raw_len) ? j + 3 : raw_len;
+                int cnt = str_chars(t + bi, eb - bi);
+                line_push_span(ln, ci, ci + cnt - 1, c_cmt);
+                ci += cnt; bi = eb; continue;
+            }
+            if (c == '<') {
+                int ol = (bi + 1 < raw_len && strchr("/?!", t[bi + 1])) ? 2 : 1;
+                line_push_span(ln, ci, ci + ol - 1, c_op);
+                ci += ol; bi += (size_t)ol;
+                size_t ns = bi;
+                while (bi < raw_len && (is_ident_ch((unsigned char)t[bi]) || strchr("-:.", t[bi]))) bi++;
+                if (bi > ns) {
+                    int nc = str_chars(t + ns, bi - ns);
+                    line_push_span(ln, ci, ci + nc - 1, c_flag);
+                    ci += nc;
+                }
+                in_tag = 1; continue;
+            }
+            if (in_tag && (c == '>' || (c == '/' && bi + 1 < raw_len && t[bi + 1] == '>'))) {
+                int cl = (c == '/') ? 2 : 1;
+                line_push_span(ln, ci, ci + cl - 1, c_op);
+                ci += cl; bi += (size_t)cl; in_tag = 0; continue;
+            }
+            if (in_tag && (c == 0x22 || c == 0x27)) {
+                size_t j = bi + 1;
+                while (j < raw_len && t[j] != c) j++;
+                if (j < raw_len) j++;
+                int cnt = str_chars(t + bi, j - bi);
+                line_push_span(ln, ci, ci + cnt - 1, c_str);
+                ci += cnt; bi = j; continue;
+            }
+            if (in_tag && c == '=') {
+                line_push_span(ln, ci, ci, c_op);
+                ci++; bi++; continue;
+            }
+            if (in_tag && (isalpha((unsigned char)c) || c == '_')) {
+                size_t j = bi + 1;
+                while (j < raw_len && (is_ident_ch((unsigned char)t[j]) || t[j] == '-' || t[j] == ':')) j++;
+                int cnt = str_chars(t + bi, j - bi);
+                line_push_span(ln, ci, ci + cnt - 1, c_var);
+                ci += cnt; bi = j; continue;
+            }
+            uint32_t cp = 0;
+            bi += utf8_next(t + bi, raw_len - bi, &cp);
+            line_push_span(ln, ci, ci, c_body);
+            ci++;
+        }
+        if (ci < total) line_push_span(ln, ci, total - 1, c_body);
         return;
     }
     size_t bi = 0;
@@ -1625,6 +1811,8 @@ int md_render_doc(const char *const *src_lines,
     static const char *const ALERT_KEYS[5] = { "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION" };
 
     refs_collect(src_lines, src_count);
+    footnotes_collect(src_lines, src_count);
+    int active_alert = 0;
     int html_list_depth = 0;
     int html_list_ordered[16] = { 0 };
     int html_list_num[16] = { 0 };
@@ -1917,6 +2105,38 @@ st_free(&st);
                 continue;
             }
         }
+        {
+            const char *fk = NULL, *ft = NULL;
+            size_t fkl = 0;
+            if (parse_footnote_def(l, &fk, &fkl, &ft)) { i++; continue; }
+        }
+        {
+            int qd = 0;
+            const char *qr = NULL;
+            if (parse_quote_prefix(l, &qd, &qr)) {
+                const char *aa = NULL;
+                int ak = detect_alert_kind(qr, &aa);
+                if (ak > 0) { active_alert = ak; qr = aa; }
+                int ud = (qd > 8) ? 8 : qd;
+                char qpref[64] = { 0 };
+                for (int d = 0; d < ud; d++) {
+                    size_t cur = strlen(qpref);
+                    if (cur + 5 < sizeof(qpref)) memcpy(qpref + cur, "▌ ", 5);
+                }
+                uint16_t bst = (active_alert > 0) ? (uint16_t)(ST_RAW | pal->alert[active_alert - 1]) : ST_LINK;
+                uint16_t tst = (active_alert > 0) ? ST_PLAIN : ST_DIM;
+                StyledText st = { 0 };
+                if (ak > 0) {
+                    static const char *const NM[5] = { "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION" };
+                    st_append_cstr(&st, NM[ak - 1], bst);
+                    if (*qr) st_append_cstr(&st, ": ", tst);
+                }
+                if (*qr) parse_inline(qr, strlen(qr), tst, lbl, &st);
+                emit_wrapped_styled(out, &st, width, qpref, qpref, bst, pal, 0, 0, 0, 0);
+                st_free(&st); i++; continue;
+            }
+            active_alert = 0;
+        }
         if (is_hr_line(l)) {
             Buf hr = { 0 };
             buf_put_rep(&hr, "─", width);
@@ -2030,6 +2250,30 @@ st_free(&st);
         buf_free(&para);
     }
 
+    int has_fn = 0;
+    for (size_t ni = 0; ni < g_notes_len; ni++) if (g_notes[ni].num > 0) has_fn = 1;
+    if (has_fn) {
+        doc_add_line(out, "", 0);
+        Buf hr = { 0 };
+        buf_put_rep(&hr, "─", width);
+        MdLine *hl = doc_add_line(out, hr.data ? hr.data : "", hr.len);
+        if (hl && width > 0) line_push_span(hl, 0, width - 1, pal->frame);
+        buf_free(&hr);
+        for (int w = 1; w < g_notes_next; w++) {
+            for (size_t ni = 0; ni < g_notes_len; ni++) {
+                if (g_notes[ni].num != w) continue;
+                char pf[24], ct[24];
+                snprintf(pf, sizeof(pf), "[%d] ", w);
+                size_t pl = strlen(pf);
+                memset(ct, ' ', pl); ct[pl] = 0;
+                StyledText st = { 0 };
+                parse_inline(g_notes[ni].text, strlen(g_notes[ni].text), ST_DIM, lbl, &st);
+                emit_wrapped_styled(out, &st, width, pf, ct, ST_TASK, pal, 0, 0, 0, 0);
+                st_free(&st);
+            }
+        }
+    }
+    footnotes_clear();
     refs_clear();
     if (out->lines_len > 0) {
         out->painted = calloc(out->lines_len, 1);

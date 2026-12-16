@@ -132,10 +132,51 @@ static void test_html_lists(void) {
     md_doc_free(&doc);
 }
 
+static void test_footnotes_quotes_and_diff_xml(void) {
+    static const char *const SRC[] = {
+        "Paragraph with note[^n1].",
+        "[^n1]: Footnote body text",
+        "",
+        "> > Nested quote line",
+        "",
+        "> [!WARNING]",
+        "> Second alert line",
+        "",
+        "```diff",
+        "@@ -1,2 +1,2 @@",
+        "-old line",
+        "+new line",
+        "```",
+        "",
+        "```xml",
+        "<tag attr=\"val\">text</tag>",
+        "```",
+    };
+    MdDoc doc = { 0 };
+    assert(md_render_doc(SRC, sizeof(SRC) / sizeof(SRC[0]), 72,
+                         MD_LANG_EN, MD_THEME_BLUE, &doc) == 0);
+    assert(find_line_substr(&doc, "Paragraph with note[1].") >= 0);
+    assert(find_line_substr(&doc, "[1] Footnote body text") >= 0);
+    assert(find_line_substr(&doc, "[^n1]:") < 0);
+    assert(find_line_substr(&doc, "▌ ▌ Nested quote line") >= 0);
+    assert(find_line_substr(&doc, "WARNING") >= 0);
+    assert(find_line_substr(&doc, "Second alert line") >= 0);
+
+    int add_ln = find_line_substr(&doc, "+new line");
+    int del_ln = find_line_substr(&doc, "-old line");
+    assert(add_ln >= 0 && del_ln >= 0);
+    assert(doc.lines[add_ln].spans[0].fg_rgb != doc.lines[del_ln].spans[0].fg_rgb);
+
+    int xml_ln = find_line_substr(&doc, "<tag attr=");
+    assert(xml_ln >= 0 && doc.lines[xml_ln].spans_len >= 4);
+    md_doc_free(&doc);
+}
+
 int main(void) {
     test_markdown_blocks_and_inline();
     test_independent_rgb_config();
     test_html_lists();
+    test_footnotes_quotes_and_diff_xml();
     puts("mdview render tests: OK");
     return 0;
 }
