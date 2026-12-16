@@ -5,9 +5,11 @@
 #include <stdint.h>
 
 typedef struct MdSpan {
-    int start;      /* 0-based индекс символа в строке wchar_t */
-    int end;        /* включительно */
-    uint8_t attr;   /* консольный атрибут: (bg << 4) | fg */
+    int start;       /* 0-based индекс символа в строке wchar_t */
+    int end;         /* включительно */
+    uint8_t attr;    /* консольный атрибут: (bg << 4) | fg */
+    uint32_t fg_rgb; /* прямой цвет текста 0x00RRGGBB */
+    uint32_t bg_rgb; /* прямой цвет фона 0x00RRGGBB */
 } MdSpan;
 
 typedef struct MdLine {

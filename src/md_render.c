@@ -294,22 +294,64 @@ static uint8_t resolve_attr(const Palette *pal, uint16_t style, int is_h1, int i
     return (uint8_t)((bg << 4) | fg);
 }
 
-static int line_push_span(MdLine *ln, int start, int end, uint8_t attr) {
+static uint32_t rgb_pack3(const unsigned char c[3]) {
+    return ((uint32_t)c[0] << 16) | ((uint32_t)c[1] << 8) | (uint32_t)c[2];
+}
+
+static uint32_t g_key_fg[32];
+static uint32_t g_key_bg[32];
+static unsigned char g_key_has_fg[32];
+static unsigned char g_key_has_bg[32];
+
+enum {
+    CK_NONE = 0,
+    CK_H1, CK_H2, CK_H3, CK_H4, CK_H5, CK_H6,
+    CK_STRONG, CK_EM, CK_LINK, CK_URL, CK_STRIKE, CK_DIM, CK_TASK, CK_DONE,
+    CK_CODE, CK_TH, CK_PIPE, CK_FRAME, CK_BG,
+    CK_CBODY, CK_CSTR, CK_CCMT, CK_CFLAG, CK_CKW, CK_CVAR, CK_COP
+};
+
+static int line_push_span_rgb(MdLine *ln, int start, int end, uint8_t attr,
+                              uint32_t fg_rgb, uint32_t bg_rgb) {
     if (attr == 0 || start > end) return 0;
-    if (ln->spans_len > 0 && ln->spans[ln->spans_len - 1].attr == attr &&
-        ln->spans[ln->spans_len - 1].end + 1 == start) {
-        ln->spans[ln->spans_len - 1].end = end;
-        return 0;
+    if (ln->spans_len > 0) {
+        MdSpan *prev = &ln->spans[ln->spans_len - 1];
+        if (prev->attr == attr && prev->fg_rgb == fg_rgb &&
+            prev->bg_rgb == bg_rgb && prev->end + 1 == start) {
+            prev->end = end;
+            return 0;
+        }
     }
     if (ln->spans_len == ln->spans_cap) {
         size_t ncap = ln->spans_cap ? ln->spans_cap * 2 : 8;
-        MdSpan *p = realloc(ln->spans, ncap * sizeof(*p));
-        if (!p) return -1;
-        ln->spans = p;
+        MdSpan *np = realloc(ln->spans, ncap * sizeof(*np));
+        if (!np) return -1;
+        ln->spans = np;
         ln->spans_cap = ncap;
     }
-    ln->spans[ln->spans_len++] = (MdSpan){ start, end, attr };
+    ln->spans[ln->spans_len++] = (MdSpan){ start, end, attr, fg_rgb, bg_rgb };
     return 0;
+}
+
+static int line_push_span(MdLine *ln, int start, int end, uint8_t attr) {
+    uint32_t fg = rgb_pack3(g_md_fg_rgb[attr & 0x0F]);
+    uint32_t bg = rgb_pack3(g_md_bg_rgb[(attr >> 4) & 0x0F]);
+    return line_push_span_rgb(ln, start, end, attr, fg, bg);
+}
+
+static int style_to_ck(uint16_t style) {
+    switch (style) {
+        case ST_STRONG: return CK_STRONG;
+        case ST_EM:     return CK_EM;
+        case ST_LINK:   return CK_LINK;
+        case ST_URL:    return CK_URL;
+        case ST_STRIKE: return CK_STRIKE;
+        case ST_DIM:    return CK_DIM;
+        case ST_TASK:   return CK_TASK;
+        case ST_DONE:   return CK_DONE;
+        case ST_CODE:   return CK_CODE;
+        default:        return CK_NONE;
+    }
 }
 
 static MdLine *doc_add_line(MdDoc *doc, const char *utf8, size_t len) {
@@ -330,15 +372,50 @@ static MdLine *doc_add_line(MdDoc *doc, const char *utf8, size_t len) {
     return ln;
 }
 
+static int g_cur_head_ck = CK_NONE;
+
 static int doc_add_styled(MdDoc *doc, const StyledText *st, const Palette *pal,
                           uint8_t base_attr, int is_h1, int is_h2, int is_th) {
     const char *txt = st->text.data ? st->text.data : "";
     MdLine *ln = doc_add_line(doc, txt, st->text.len);
     if (!ln) return -1;
+    uint32_t def_bg = g_key_has_bg[CK_BG]
+                          ? g_key_bg[CK_BG]
+                          : rgb_pack3(g_md_bg_rgb[pal->bg & 0x0F]);
+    uint32_t base_fg = rgb_pack3(g_md_fg_rgb[base_attr & 0x0F]);
+    uint32_t base_bg = base_attr ? rgb_pack3(g_md_bg_rgb[(base_attr >> 4) & 0x0F]) : def_bg;
+    if (g_cur_head_ck >= CK_H1 && g_cur_head_ck <= CK_H6) {
+        if (g_key_has_fg[g_cur_head_ck]) base_fg = g_key_fg[g_cur_head_ck];
+        if (g_key_has_bg[g_cur_head_ck]) base_bg = g_key_bg[g_cur_head_ck];
+    } else if (is_th) {
+        if (g_key_has_fg[CK_TH]) base_fg = g_key_fg[CK_TH];
+        if (g_key_has_bg[CK_TH]) base_bg = g_key_bg[CK_TH];
+    }
     for (size_t i = 0; i < st->ch_len; i++) {
-        uint8_t a = resolve_attr(pal, st->styles[i], is_h1, is_h2, is_th);
+        uint16_t raw_st = st->styles[i];
+        uint8_t a = resolve_attr(pal, raw_st, is_h1, is_h2, is_th);
         if (a == 0) a = base_attr;
-        if (a != 0 && line_push_span(ln, (int)i, (int)i, a) != 0) return -1;
+        if (a == 0) continue;
+        uint32_t fg = rgb_pack3(g_md_fg_rgb[a & 0x0F]);
+        uint32_t bg = rgb_pack3(g_md_bg_rgb[(a >> 4) & 0x0F]);
+        int ck = style_to_ck(raw_st);
+        if (ck == CK_NONE && base_attr != 0 && raw_st == ST_PLAIN) {
+            fg = base_fg;
+            bg = base_bg;
+        } else if (ck != CK_NONE) {
+            if (g_key_has_fg[ck]) fg = g_key_fg[ck];
+            if (ck == CK_CODE && g_key_has_bg[CK_CODE]) bg = g_key_bg[CK_CODE];
+            else if (g_cur_head_ck >= CK_H1 && g_cur_head_ck <= CK_H6) bg = base_bg;
+            else if (is_th) bg = base_bg;
+        } else if (raw_st >= ST_RAW) {
+            if (g_key_has_fg[CK_FRAME] && a == pal->frame) fg = g_key_fg[CK_FRAME];
+            if (g_key_has_bg[CK_FRAME] && a == pal->frame) bg = g_key_bg[CK_FRAME];
+        }
+        if (g_cur_head_ck >= CK_H1 && g_cur_head_ck <= CK_H6 && raw_st != ST_CODE) {
+            a = (uint8_t)((base_attr & 0xF0) | (a & 0x0F));
+            bg = base_bg;
+        }
+        if (line_push_span_rgb(ln, (int)i, (int)i, a, fg, bg) != 0) return -1;
     }
     return 0;
 }
@@ -422,6 +499,107 @@ static int html_attr_val(const char *tag, size_t tag_len, const char *attr,
             }
         }
         i++;
+    }
+    return 0;
+}
+
+typedef struct RefLink {
+    char *key;
+    char *url;
+} RefLink;
+
+static RefLink *g_refs = NULL;
+static size_t g_refs_len = 0;
+
+static void refs_clear(void) {
+    for (size_t i = 0; i < g_refs_len; i++) {
+        free(g_refs[i].key);
+        free(g_refs[i].url);
+    }
+    free(g_refs);
+    g_refs = NULL;
+    g_refs_len = 0;
+}
+
+static int parse_ref_def(const char *line, const char **k_out, size_t *klen_out,
+                         const char **u_out, size_t *ulen_out) {
+    const char *p = line;
+    while (*p == ' ') p++;
+    if (*p != '[' || p[1] == '^') return 0;
+    const char *close = strchr(p + 1, ']');
+    if (!close || close == p + 1 || close[1] != ':') return 0;
+    const char *u = close + 2;
+    while (*u == ' ' || *u == 0x09) u++;
+    if (*u == '<') {
+        u++;
+        const char *gt = strchr(u, '>');
+        if (!gt || gt == u) return 0;
+        *k_out = p + 1;
+        *klen_out = (size_t)(close - (p + 1));
+        *u_out = u;
+        *ulen_out = (size_t)(gt - u);
+        return 1;
+    }
+    const char *ue = u;
+    while (*ue && !isspace((unsigned char)*ue)) ue++;
+    if (ue == u) return 0;
+    *k_out = p + 1;
+    *klen_out = (size_t)(close - (p + 1));
+    *u_out = u;
+    *ulen_out = (size_t)(ue - u);
+    return 1;
+}
+
+static int fence_len(const char *s, char *out_ch);
+
+static void refs_collect(const char *const *src_lines, size_t src_count) {
+    refs_clear();
+    char fch = 0;
+    int in_fence = 0;
+    for (size_t i = 0; i < src_count; i++) {
+        char ech = 0;
+        int fl = fence_len(src_lines[i], &ech);
+        if (fl > 0) {
+            if (!in_fence) { in_fence = fl; fch = ech; }
+            else if (fl >= in_fence && ech == fch) { in_fence = 0; }
+            continue;
+        }
+        if (in_fence) continue;
+        const char *k = NULL, *u = NULL;
+        size_t kl = 0, ul = 0;
+        if (parse_ref_def(src_lines[i], &k, &kl, &u, &ul)) {
+            RefLink *np = realloc(g_refs, (g_refs_len + 1) * sizeof(*np));
+            if (!np) return;
+            g_refs = np;
+            g_refs[g_refs_len].key = strndup(k, kl);
+            g_refs[g_refs_len].url = strndup(u, ul);
+            if (g_refs[g_refs_len].key && g_refs[g_refs_len].url) {
+                g_refs_len++;
+            } else {
+                free(g_refs[g_refs_len].key);
+                free(g_refs[g_refs_len].url);
+            }
+        }
+    }
+}
+
+static const char *refs_lookup(const char *k, size_t klen) {
+    for (size_t i = 0; i < g_refs_len; i++) {
+        if (strlen(g_refs[i].key) == klen &&
+            strncasecmp(g_refs[i].key, k, klen) == 0) {
+            return g_refs[i].url;
+        }
+    }
+    return NULL;
+}
+
+static int parse_ordered_marker(const char *p, size_t *mlen_out) {
+    size_t d = 0;
+    while (isdigit((unsigned char)p[d]) && d < 6) d++;
+    if (d == 0) return 0;
+    if ((p[d] == '.' || p[d] == ')') && p[d + 1] == ' ') {
+        *mlen_out = d + 2;
+        return 1;
     }
     return 0;
 }
@@ -516,6 +694,42 @@ static void parse_inline(const char *s, size_t len, uint16_t cur_style,
                 else if (s[close] == ']') depth--;
                 if (depth > 0) close++;
             }
+            if (depth == 0 && !is_img && close + 1 < len && s[close + 1] == '[') {
+                size_t rc = close + 2;
+                while (rc < len && s[rc] != ']') rc++;
+                if (rc < len) {
+                    const char *t = s + o + 1;
+                    size_t tlen = close - (o + 1);
+                    const char *rk = (rc > close + 2) ? (s + close + 2) : t;
+                    size_t rkl = (rc > close + 2) ? (rc - (close + 2)) : tlen;
+                    const char *url = refs_lookup(rk, rkl);
+                    if (url) {
+                        parse_inline(t, tlen, ST_LINK, lbl, out);
+                        if (*url && url[0] != '#') {
+                            st_append_cstr(out, " (", ST_URL);
+                            st_append_cstr(out, url, ST_URL);
+                            st_append_cstr(out, ")", ST_URL);
+                        }
+                        i = rc + 1;
+                        continue;
+                    }
+                }
+            }
+            if (depth == 0 && !is_img) {
+                const char *t = s + o + 1;
+                size_t tlen = close - (o + 1);
+                const char *url = refs_lookup(t, tlen);
+                if (url && (close + 1 == len || s[close + 1] != '(')) {
+                    parse_inline(t, tlen, ST_LINK, lbl, out);
+                    if (*url && url[0] != '#') {
+                        st_append_cstr(out, " (", ST_URL);
+                        st_append_cstr(out, url, ST_URL);
+                        st_append_cstr(out, ")", ST_URL);
+                    }
+                    i = close + 1;
+                    continue;
+                }
+            }
             if (depth == 0 && close + 1 < len && s[close + 1] == '(') {
                 size_t pe = close + 2;
                 int pdepth = 1;
@@ -550,6 +764,24 @@ static void parse_inline(const char *s, size_t len, uint16_t cur_style,
                     i = pe + 1;
                     continue;
                 }
+            }
+        }
+        /* autolink_added */
+        if (c == '<' && (strncasecmp(s + i + 1, "https://", 8) == 0 ||
+                         strncasecmp(s + i + 1, "http://", 7) == 0 ||
+                         strncasecmp(s + i + 1, "mailto:", 7) == 0)) {
+            size_t gt = i + 1;
+            while (gt < len && s[gt] != '>' && !isspace((unsigned char)s[gt])) gt++;
+            if (gt < len && s[gt] == '>') {
+                const char *u = s + i + 1;
+                size_t ul = gt - (i + 1);
+                if (strncasecmp(u, "mailto:", 7) == 0) {
+                    u += 7;
+                    ul -= 7;
+                }
+                st_append(out, u, ul, ST_LINK);
+                i = gt + 1;
+                continue;
             }
         }
         if (c == '<' && i + 4 < len && strncasecmp(s + i, "<img", 4) == 0 &&
@@ -1166,6 +1398,8 @@ static int parse_rgb_token(const char **pp, unsigned char out[3]) {
 static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     memcpy(g_md_fg_rgb, DEF_FG_RGB, sizeof(g_md_fg_rgb));
     memcpy(g_md_bg_rgb, DEF_BG_RGB, sizeof(g_md_bg_rgb));
+    memset(g_key_has_fg, 0, sizeof(g_key_has_fg));
+    memset(g_key_has_bg, 0, sizeof(g_key_has_bg));
     g_code_body = 0x0B; g_code_str = 0x0A; g_code_cmt = 0x03;
     g_code_flag = 0x0E; g_code_kw  = 0x0F; g_code_var = 0x0D; g_code_op = 0x0C;
 
@@ -1234,7 +1468,46 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
             else if (strcasecmp(k, "done") == 0) fg_idx = &pal->done;
             else if (strcasecmp(k, "bg") == 0) memcpy(g_md_bg_rgb[pal->bg & 0x0F], c1, 3);
 
-            if (slot) {
+            int ck = CK_NONE;
+            if (strcasecmp(k, "h1") == 0) ck = CK_H1;
+            else if (strcasecmp(k, "h2") == 0) ck = CK_H2;
+            else if (strcasecmp(k, "h3") == 0) ck = CK_H3;
+            else if (strcasecmp(k, "h4") == 0) ck = CK_H4;
+            else if (strcasecmp(k, "h5") == 0) ck = CK_H5;
+            else if (strcasecmp(k, "h6") == 0) ck = CK_H6;
+            else if (strcasecmp(k, "strong") == 0) ck = CK_STRONG;
+            else if (strcasecmp(k, "em") == 0) ck = CK_EM;
+            else if (strcasecmp(k, "link") == 0) ck = CK_LINK;
+            else if (strcasecmp(k, "url") == 0) ck = CK_URL;
+            else if (strcasecmp(k, "strike") == 0) ck = CK_STRIKE;
+            else if (strcasecmp(k, "dim") == 0) ck = CK_DIM;
+            else if (strcasecmp(k, "task") == 0) ck = CK_TASK;
+            else if (strcasecmp(k, "done") == 0) ck = CK_DONE;
+            else if (strcasecmp(k, "code") == 0) ck = CK_CODE;
+            else if (strcasecmp(k, "th") == 0) ck = CK_TH;
+            else if (strcasecmp(k, "pipe") == 0) ck = CK_PIPE;
+            else if (strcasecmp(k, "frame") == 0) ck = CK_FRAME;
+            else if (strcasecmp(k, "bg") == 0) ck = CK_BG;
+            else if (strcasecmp(k, "code_body") == 0) ck = CK_CBODY;
+            else if (strcasecmp(k, "code_str") == 0) ck = CK_CSTR;
+            else if (strcasecmp(k, "code_cmt") == 0) ck = CK_CCMT;
+            else if (strcasecmp(k, "code_flag") == 0) ck = CK_CFLAG;
+            else if (strcasecmp(k, "code_kw") == 0) ck = CK_CKW;
+            else if (strcasecmp(k, "code_var") == 0) ck = CK_CVAR;
+            else if (strcasecmp(k, "code_op") == 0) ck = CK_COP;
+            if (ck != CK_NONE) {
+                if (ck == CK_BG) {
+                    g_key_bg[CK_BG] = rgb_pack3(c1);
+                    g_key_has_bg[CK_BG] = 1;
+                } else {
+                    g_key_fg[ck] = rgb_pack3(c1);
+                    g_key_has_fg[ck] = 1;
+                    if (has_c2) {
+                        g_key_bg[ck] = rgb_pack3(c2);
+                        g_key_has_bg[ck] = 1;
+                    }
+                }
+            } else if (slot) {
                 memcpy(g_md_fg_rgb[*slot & 0x0F], c1, 3);
                 if (has_c2) memcpy(g_md_bg_rgb[(*slot >> 4) & 0x0F], c2, 3);
             } else if (fg_idx) {
@@ -1298,6 +1571,7 @@ int md_render_doc(const char *const *src_lines,
     static const char *const BULLETS[3] = { "•", "◦", "▪" };
     static const char *const ALERT_KEYS[5] = { "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION" };
 
+    refs_collect(src_lines, src_count);
     size_t i = 0;
     while (i < src_count) {
         const char *l = src_lines[i];
@@ -1402,8 +1676,10 @@ int md_render_doc(const char *const *src_lines,
                 StyledText st = { 0 };
                 parse_inline(txt, tlen, ST_PLAIN, lbl, &st);
                 uint8_t ha = heads[lvl - 1];
+                g_cur_head_ck = CK_H1 + (lvl - 1);
                 emit_wrapped_styled(out, &st, width, " ", " ",
                                     ST_PLAIN, pal, ha, 0, 0, 0);
+                g_cur_head_ck = CK_NONE;
 st_free(&st);
                 i++;
                 continue;
@@ -1525,6 +1801,30 @@ st_free(&st);
             continue;
         }
         int ind = (int)(p - l);
+        {
+            const char *rk = NULL, *ru = NULL;
+            size_t rkl = 0, rul = 0;
+            if (parse_ref_def(l, &rk, &rkl, &ru, &rul)) {
+                i++;
+                continue;
+            }
+        }
+        size_t olen = 0;
+        if (ind <= 12 && parse_ordered_marker(p, &olen)) {
+            char first[48], cont[48];
+            int nsp = ind + (int)olen;
+            if (nsp > (int)sizeof(cont) - 1) nsp = (int)sizeof(cont) - 1;
+            memset(cont, ' ', (size_t)nsp);
+            cont[nsp] = 0;
+            snprintf(first, sizeof(first), "%.*s%.*s", ind, l, (int)olen, p);
+            StyledText st = { 0 };
+            parse_inline(p + olen, strlen(p + olen), ST_PLAIN, lbl, &st);
+            emit_wrapped_styled(out, &st, width, first, cont, ST_TASK, pal, 0, 0, 0, 0);
+            st_free(&st);
+            i++;
+            continue;
+        }
+
         if (ind <= 12 && (*p == '-' || *p == '*' || *p == '+') && p[1] == ' ') {
             const char *rest = p + 2;
             char first[32], cont[32];
@@ -1555,9 +1855,13 @@ st_free(&st);
             const char *x = src_lines[i];
             const char *t = x;
             while (*t == ' ') t++;
+            size_t oml = 0;
+            const char *rk2 = NULL, *ru2 = NULL;
+            size_t rkl2 = 0, rul2 = 0;
             if (para.len > 0 &&
                 (*t == '#' || *t == '>' || *t == '|' || is_hr_line(x) ||
-                 fence_len(x, &fch) > 0 ||
+                 fence_len(x, &fch) > 0 || parse_ordered_marker(t, &oml) ||
+                 parse_ref_def(x, &rk2, &rkl2, &ru2, &rul2) ||
                  ((*t == '-' || *t == '*' || *t == '+') && t[1] == ' '))) {
                 break;
             }
@@ -1572,6 +1876,7 @@ st_free(&st);
         buf_free(&para);
     }
 
+    refs_clear();
     if (out->lines_len > 0) {
         out->painted = calloc(out->lines_len, 1);
     }

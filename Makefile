@@ -1,22 +1,28 @@
 CC ?= cc
-FAR2L_ROOT ?= /home/max/tmp/far2l
-FAR2L_INC ?= $(FAR2L_ROOT)/far2l/far2sdk
-WINPORT_INC ?= $(FAR2L_ROOT)/WinPort
+FAR2L_ROOT ?= $(firstword $(wildcard $(HOME)/tmp/far2l ../far2l /usr/src/far2l /usr/include/far2l))
+FAR2L_INC ?= $(firstword $(wildcard $(FAR2L_ROOT)/far2l/far2sdk $(FAR2L_ROOT)/far2sdk $(FAR2L_ROOT)))
+WINPORT_INC ?= $(firstword $(wildcard $(FAR2L_ROOT)/WinPort $(FAR2L_ROOT)))
 CFLAGS ?= -O2
 CFLAGS += -std=gnu11 -Wall -Wextra -Wformat=2 -fPIC
 
-VERSION := 1.2
+VERSION := 1.3
 TARGET := build/mdview.far-plug-wide
 RELEASE_TAR := build/mdview-$(VERSION)-linux-x86_64.tar.gz
 SRCS := src/md_render.c src/md_plugin.c
 HDRS := src/md_render.h
 INSTALL_DIR := /usr/lib/far2l/Plugins/mdview/plug
 
-.PHONY: all install release clean
+.PHONY: all check-sdk test install release clean
 
 all: $(TARGET)
 
-$(TARGET): $(SRCS) $(HDRS) Makefile
+check-sdk:
+	@test -f "$(FAR2L_INC)/farplug-wide.h" || { \
+		echo "Error: farplug-wide.h not found. Pass FAR2L_ROOT=/path/to/far2l" >&2; \
+		exit 1; \
+	}
+
+$(TARGET): check-sdk $(SRCS) $(HDRS) Makefile
 	mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(FAR2L_INC) -I$(WINPORT_INC) -shared -o $@ $(SRCS) $(LDFLAGS) $(LDLIBS)
 
@@ -29,3 +35,8 @@ install: $(TARGET)
 
 clean:
 	$(RM) -r build
+
+test: src/md_render.c src/md_render.h tests/test_render.c
+	mkdir -p build
+	$(CC) -std=gnu11 -Wall -Wextra -Wformat=2 -g -fsanitize=address,undefined -Isrc -o build/test_render src/md_render.c tests/test_render.c
+	./build/test_render

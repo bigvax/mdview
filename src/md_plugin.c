@@ -118,6 +118,15 @@ static char *get_editor_filename_utf8(void) {
     return res;
 }
 
+static char *canonical_path_dup(const char *path) {
+    if (!path || !*path) return strdup("");
+    char resolved[PATH_MAX];
+    if (realpath(path, resolved) != NULL) {
+        return strdup(resolved);
+    }
+    return strdup(path);
+}
+
 static ViewEntry *find_by_path(const char *path) {
     for (ViewEntry *e = g_entries; e; e = e->next) {
         if (strcmp(e->path, path) == 0) return e;
@@ -175,11 +184,12 @@ static void open_view_buffer(const char *orig_name, char **lines, size_t count, 
     ViewEntry *ent = calloc(1, sizeof(*ent));
     if (!ent) return;
     ent->path = strdup(out_path);
-    ent->orig_path = strdup(orig_name);
-    const char *slash = strrchr(orig_name, '/');
-    if (slash && slash > orig_name) {
-        ent->base_dir = strndup(orig_name, (size_t)(slash - orig_name));
-    } else if (slash == orig_name) {
+    ent->orig_path = canonical_path_dup(orig_name);
+    const char *canon = ent->orig_path ? ent->orig_path : orig_name;
+    const char *slash = strrchr(canon, '/');
+    if (slash && slash > canon) {
+        ent->base_dir = strndup(canon, (size_t)(slash - canon));
+    } else if (slash == canon) {
         ent->base_dir = strdup("/");
     } else {
         ent->base_dir = strdup(".");
@@ -259,7 +269,7 @@ static void view_from_editor(void) {
     free(fname);
 }
 
-static void view_from_file(const char *path) {
+static void view_from_file_width(const char *path, int win_w) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return;
     char **lines = NULL;
@@ -282,10 +292,14 @@ static void view_from_file(const char *path) {
     fclose(fp);
 
     if (count > 0) {
-        open_view_buffer(path, lines, count, 96);
+        open_view_buffer(path, lines, count, (win_w > 48) ? win_w : 96);
     }
     for (size_t i = 0; i < count; i++) free(lines[i]);
     free(lines);
+}
+
+static void view_from_file(const char *path) {
+    view_from_file_width(path, 96);
 }
 
 static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col) {
@@ -330,10 +344,18 @@ static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col) {
         int n = snprintf(target, sizeof(target), "%s/%s", bdir, chosen);
         if (n < 0 || (size_t)n >= sizeof(target)) return 0;
     }
+    char *canon_target = canonical_path_dup(target);
+    const char *open_p = canon_target ? canon_target : target;
     struct stat st;
-    if (stat(target, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
-    if (ent->orig_path) history_push(ent->orig_path);
-    view_from_file(target);
+    if (stat(open_p, &st) != 0 || !S_ISREG(st.st_mode)) {
+        free(canon_target);
+        return 0;
+    }
+    if (ent->orig_path && strcmp(ent->orig_path, open_p) != 0) {
+        history_push(ent->orig_path);
+    }
+    view_from_file(open_p);
+    free(canon_target);
     return 1;
 }
 
@@ -462,13 +484,17 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
             etc.Base.StartPos = ml->spans[s].start;
             etc.Base.EndPos = ml->spans[s].end;
             etc.Base.Color = (int)attr;
-            etc.TrueColor.Fore.R = g_md_fg_rgb[fg][0];
-            etc.TrueColor.Fore.G = g_md_fg_rgb[fg][1];
-            etc.TrueColor.Fore.B = g_md_fg_rgb[fg][2];
+            uint32_t frgb = ml->spans[s].fg_rgb;
+            uint32_t brgb = ml->spans[s].bg_rgb;
+            (void)fg;
+            (void)bg;
+            etc.TrueColor.Fore.R = (unsigned char)((frgb >> 16) & 0xFF);
+            etc.TrueColor.Fore.G = (unsigned char)((frgb >> 8) & 0xFF);
+            etc.TrueColor.Fore.B = (unsigned char)(frgb & 0xFF);
             etc.TrueColor.Fore.Flags = 1;
-            etc.TrueColor.Back.R = g_md_bg_rgb[bg][0];
-            etc.TrueColor.Back.G = g_md_bg_rgb[bg][1];
-            etc.TrueColor.Back.B = g_md_bg_rgb[bg][2];
+            etc.TrueColor.Back.R = (unsigned char)((brgb >> 16) & 0xFF);
+            etc.TrueColor.Back.G = (unsigned char)((brgb >> 8) & 0xFF);
+            etc.TrueColor.Back.B = (unsigned char)(brgb & 0xFF);
             etc.TrueColor.Back.Flags = 1;
             g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
         }
@@ -484,6 +510,23 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
                  (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED | SHIFT_PRESSED)) != 0;
     int ctrl = (ke->dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
     int shift = (ke->dwControlKeyState & SHIFT_PRESSED) != 0;
+    if (((ke->wVirtualKeyCode == 'R' || ke->wVirtualKeyCode == VK_F5) &&
+         !alt && !ctrl && !shift)) {
+        struct EditorInfo ei;
+        memset(&ei, 0, sizeof(ei));
+        if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
+            ViewEntry *ent = find_by_id(ei.EditorID);
+            if (ent && ent->orig_path && ent->orig_path[0]) {
+                char *src = strdup(ent->orig_path);
+                if (src) {
+                    int w = (ei.WindowSizeX > 48) ? ei.WindowSizeX - 7 : 72;
+                    view_from_file_width(src, w);
+                    free(src);
+                    return 1;
+                }
+            }
+        }
+    }
     if (ke->wVirtualKeyCode == VK_BACK && !alt && !ctrl && !shift) {
         struct EditorInfo ei;
         memset(&ei, 0, sizeof(ei));

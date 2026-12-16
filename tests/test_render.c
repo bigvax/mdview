@@ -1,0 +1,118 @@
+#define _XOPEN_SOURCE 700
+#include "md_render.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int find_line_substr(const MdDoc *doc, const char *needle) {
+    for (size_t i = 0; i < doc->lines_len; i++) {
+        if (doc->lines[i].utf8 && strstr(doc->lines[i].utf8, needle) != NULL) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void test_markdown_blocks_and_inline(void) {
+    static const char *const SRC[] = {
+        "# Title **bold**",
+        "## Sub",
+        "",
+        "1. First item",
+        "2) Second item",
+        "",
+        "See <https://example.org> and [ref link][r1].",
+        "[r1]: https://example.com",
+        "",
+        "<img",
+        "  src=\"shot.png\"",
+        "  alt=\"Preview shot\"",
+        "/>",
+        "",
+        "| ColA | ColB |",
+        "| --- | --- |",
+        "| val1 | val2 |",
+        "",
+        "```bash",
+        "# comment",
+        "echo --flag \"$HOME\"",
+        "```",
+    };
+
+    MdDoc doc = { 0 };
+    int rc = md_render_doc(SRC, sizeof(SRC) / sizeof(SRC[0]), 72,
+                           MD_LANG_RU, MD_THEME_BLUE, &doc);
+    assert(rc == 0);
+    assert(doc.lines_len > 0);
+
+    int h1 = find_line_substr(&doc, "Title bold");
+    assert(h1 >= 0);
+    assert(doc.lines[h1].spans_len >= 1);
+    uint32_t h1_bg = doc.lines[h1].spans[0].bg_rgb;
+    for (size_t s = 0; s < doc.lines[h1].spans_len; s++) {
+        assert(doc.lines[h1].spans[s].bg_rgb == h1_bg);
+    }
+
+    assert(find_line_substr(&doc, "1. First item") >= 0);
+    assert(find_line_substr(&doc, "2) Second item") >= 0);
+    assert(find_line_substr(&doc, "https://example.org") >= 0);
+    assert(find_line_substr(&doc, "ref link (https://example.com)") >= 0);
+    assert(find_line_substr(&doc, "[r1]:") < 0);
+    assert(find_line_substr(&doc, "Preview shot") >= 0);
+    assert(find_line_substr(&doc, "ColA") >= 0);
+
+    int bash_ln = find_line_substr(&doc, "echo --flag");
+    assert(bash_ln >= 0);
+    assert(doc.lines[bash_ln].spans_len >= 3);
+
+    md_doc_free(&doc);
+}
+
+static void test_independent_rgb_config(void) {
+    char tmpl[] = "/tmp/mdview-test-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert(dir != NULL);
+
+    char far_dir[256], conf_path[300];
+    snprintf(far_dir, sizeof(far_dir), "%s/far2l", dir);
+    snprintf(conf_path, sizeof(conf_path), "%s/mdview.conf", far_dir);
+    assert(mkdir(far_dir, 0700) == 0);
+
+    FILE *fp = fopen(conf_path, "wb");
+    assert(fp != NULL);
+    fputs("h1 = #112233 #445566\nstrong = #AABBCC\n", fp);
+    fclose(fp);
+
+    assert(setenv("XDG_CONFIG_HOME", dir, 1) == 0);
+
+    static const char *const SRC[] = {
+        "# Head **Strong**",
+    };
+    MdDoc doc = { 0 };
+    assert(md_render_doc(SRC, 1, 60, MD_LANG_EN, MD_THEME_BLUE, &doc) == 0);
+    assert(doc.lines_len == 1);
+
+    int saw_h1_fg = 0, saw_strong_fg = 0;
+    for (size_t s = 0; s < doc.lines[0].spans_len; s++) {
+        assert(doc.lines[0].spans[s].bg_rgb == 0x445566);
+        if (doc.lines[0].spans[s].fg_rgb == 0x112233) saw_h1_fg = 1;
+        if (doc.lines[0].spans[s].fg_rgb == 0xAABBCC) saw_strong_fg = 1;
+    }
+    assert(saw_h1_fg && saw_strong_fg);
+
+    md_doc_free(&doc);
+    remove(conf_path);
+    rmdir(far_dir);
+    rmdir(dir);
+}
+
+int main(void) {
+    test_markdown_blocks_and_inline();
+    test_independent_rgb_config();
+    puts("mdview render tests: OK");
+    return 0;
+}
