@@ -1595,6 +1595,8 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     g_md_hover_bg = 0x00FF00;
     g_md_hover_url_fg = 0x000000;
     g_md_hover_url_bg = 0xFFFF00;
+    g_fold_fg = 0x000000;
+    g_fold_bg = 0xD7AF00;
     g_code_body = 0x0B; g_code_str = 0x0A; g_code_cmt = 0x03;
     g_code_flag = 0x0E; g_code_kw  = 0x0F; g_code_var = 0x0D; g_code_op = 0x0C;
 
@@ -1663,6 +1665,11 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
             else if (strcasecmp(k, "done") == 0) fg_idx = &pal->done;
             else if (strcasecmp(k, "bg") == 0) memcpy(g_md_bg_rgb[pal->bg & 0x0F], c1, 3);
 
+            if (strcasecmp(k, "fold") == 0) {
+                g_fold_fg = rgb_pack3(c1);
+                if (has_c2) g_fold_bg = rgb_pack3(c2);
+                continue;
+            }
             if (strcasecmp(k, "hover") == 0) {
                 g_md_hover_fg = rgb_pack3(c1);
                 if (has_c2) g_md_hover_bg = rgb_pack3(c2);
@@ -1877,6 +1884,8 @@ static void doc_add_anchor(MdDoc *doc, const char *utf8, size_t len, int level, 
     doc->anchors_len++;
 }
 
+static uint32_t g_fold_fg = 0x000000;
+static uint32_t g_fold_bg = 0xD7AF00;
 static const unsigned char *g_fold_flags = NULL;
 static size_t g_fold_count = 0;
 
@@ -2047,7 +2056,7 @@ int md_render_doc(const char *const *src_lines,
                 if (fln) {
                     int tot = str_chars(fln->utf8, strlen(fln->utf8));
                     if (tot > 0) {
-                        line_push_span_rgb(fln, 0, tot - 1, 0xE0, 0x000000, 0xD7AF00);
+                        line_push_span_rgb(fln, 0, tot - 1, 0xE0, g_fold_fg, g_fold_bg);
                     }
                 }
                 buf_free(&padded);
