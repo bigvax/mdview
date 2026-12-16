@@ -750,6 +750,33 @@ static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col, int to
     return 1;
 }
 
+static int jump_adjacent_heading(ViewEntry *ent, int cur_line, int top_line, int dir) {
+    if (!ent || ent->doc.anchors_len == 0) return 0;
+    int target = -1;
+    if (dir > 0) {
+        for (size_t i = 0; i < ent->doc.anchors_len; i++) {
+            int ln = ent->doc.anchors[i].line;
+            if (ln > cur_line) {
+                target = ln;
+                break;
+            }
+        }
+    } else {
+        for (size_t i = ent->doc.anchors_len; i > 0; i--) {
+            int ln = ent->doc.anchors[i - 1].line;
+            if (ln < cur_line) {
+                target = ln;
+                break;
+            }
+        }
+    }
+    if (target < 0) return 1;
+    if (ent->orig_path) history_push(ent->orig_path, cur_line, top_line);
+    editor_jump_line(target, target);
+    g_info.EditorControl(ECTL_REDRAW, NULL);
+    return 1;
+}
+
 static int show_toc_menu(ViewEntry *ent, int cur_line, int top_line) {
     if (!ent || ent->doc.anchors_len == 0) return 0;
     size_t n = ent->doc.anchors_len;
@@ -1285,6 +1312,22 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
             if (sl) *sl = 0;
             g_info.ShowHelp(hdir, L"Contents", FHELP_SELFHELP);
             return 1;
+        }
+    }
+    int is_alt = (ke->dwControlKeyState & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
+    int is_ctrl = (ke->dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
+    int is_shift = (ke->dwControlKeyState & SHIFT_PRESSED) != 0;
+    if (ke->bKeyDown &&
+        (ke->wVirtualKeyCode == VK_UP || ke->wVirtualKeyCode == VK_DOWN) &&
+        ((is_alt && !is_ctrl) || (is_ctrl && !is_alt)) && !is_shift) {
+        struct EditorInfo ei;
+        memset(&ei, 0, sizeof(ei));
+        if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
+            ViewEntry *ent = find_by_id(ei.EditorID);
+            int dir = (ke->wVirtualKeyCode == VK_DOWN) ? 1 : -1;
+            if (ent && jump_adjacent_heading(ent, ei.CurLine, ei.TopScreenLine, dir)) {
+                return 1;
+            }
         }
     }
     if (ke->wVirtualKeyCode == VK_F6 && !alt && !ctrl && !shift) {

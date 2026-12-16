@@ -14,6 +14,7 @@ with 24-bit TrueColor highlighting.
  #Viewer keys#
   ~F1~               This help topic
   ~F6~               Document table of contents (H1–H6 headings)
+  ~Alt+Up / Down~    Previous / next H1–H6 heading
   ~F7~               Standard far2l editor search
   ~Enter, Ctrl+]~    Follow local .md link, #anchor or external URL
   ~Backspace~        Go back and restore cursor/scroll position
