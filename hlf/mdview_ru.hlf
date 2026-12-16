@@ -37,10 +37,11 @@ $ #Просмотр Markdown (mdview)#
                      (плашка #[СВЁРНУТО]# со счётчиком строк)
   ~Ctrl+Y~           Скопировать исходный текст блока в буфер
                      (работает и на свёрнутой плашке)
-  #```# / #~~~~~~#     Поддерживаемые языки подсветки:
-                     #bash, sh, zsh, powershell, php, json, jsonc,#
-                     #js, ts, python, c, cpp, sql, ini, conf, toml,#
-                     #yaml, diff, patch, xml, html, svg#
+
+ #Подсветка языков#
+  #bash, sh, zsh, powershell, php, json, jsonc#
+  #js, ts, python, c, cpp, sql, ini, conf, toml#
+  #yaml, diff, patch, xml, html, svg#
 
  #Настройка цветов#
   Файл #~~/.config/far2l/mdview.conf#

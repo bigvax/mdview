@@ -37,10 +37,11 @@ with 24-bit TrueColor highlighting.
                      (#[СВЁРНУТО]# banner with line counter)
   ~Ctrl+Y~           Copy raw block text to clipboard
                      (works on folded banners too)
-  #```# / #~~~~~~#     Supported highlighting languages:
-                     #bash, sh, zsh, powershell, php, json, jsonc,#
-                     #js, ts, python, c, cpp, sql, ini, conf, toml,#
-                     #yaml, diff, patch, xml, html, svg#
+
+ #Syntax highlighting#
+  #bash, sh, zsh, powershell, php, json, jsonc#
+  #js, ts, python, c, cpp, sql, ini, conf, toml#
+  #yaml, diff, patch, xml, html, svg#
 
  #Color configuration#
   File #~~/.config/far2l/mdview.conf#
