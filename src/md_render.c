@@ -1586,6 +1586,9 @@ static int parse_rgb_token(const char **pp, unsigned char out[3]) {
     return 1;
 }
 
+static uint32_t g_fold_fg = 0x000000;
+static uint32_t g_fold_bg = 0xD7AF00;
+
 static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     memcpy(g_md_fg_rgb, DEF_FG_RGB, sizeof(g_md_fg_rgb));
     memcpy(g_md_bg_rgb, DEF_BG_RGB, sizeof(g_md_bg_rgb));
@@ -1884,8 +1887,6 @@ static void doc_add_anchor(MdDoc *doc, const char *utf8, size_t len, int level, 
     doc->anchors_len++;
 }
 
-static uint32_t g_fold_fg = 0x000000;
-static uint32_t g_fold_bg = 0xD7AF00;
 static const unsigned char *g_fold_flags = NULL;
 static size_t g_fold_count = 0;
 
