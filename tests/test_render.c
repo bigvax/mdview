@@ -194,12 +194,31 @@ static void test_code_block_folding(void) {
     md_doc_free(&doc);
 }
 
+static void test_hard_breaks(void) {
+    static const char *const SRC[] = {
+        "First line  ",
+        "Second line\\",
+        "Third line\\\\",
+        "Joined fourth",
+    };
+    MdDoc doc = { 0 };
+    assert(md_render_doc(SRC, sizeof(SRC) / sizeof(SRC[0]), 72,
+                         MD_LANG_EN, MD_THEME_BLUE, &doc) == 0);
+    assert(doc.lines_len == 3);
+    assert(strcmp(doc.lines[0].utf8, "First line") == 0);
+    assert(strcmp(doc.lines[1].utf8, "Second line") == 0);
+    assert(find_line_substr(&doc, "Third line") == 2);
+    assert(find_line_substr(&doc, "Joined fourth") == 2);
+    md_doc_free(&doc);
+}
+
 int main(void) {
     test_markdown_blocks_and_inline();
     test_independent_rgb_config();
     test_html_lists();
     test_footnotes_quotes_and_diff_xml();
     test_code_block_folding();
+    test_hard_breaks();
     puts("mdview render tests: OK");
     return 0;
 }

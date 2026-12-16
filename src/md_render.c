@@ -1916,7 +1916,10 @@ static void doc_add_code_block(MdDoc *doc, int start_line, int end_line, const B
 
 static int has_hard_break(const char *line) {
     size_t n = strlen(line);
-    return (n >= 2 && line[n - 1] == ' ' && line[n - 2] == ' ');
+    if (n >= 2 && line[n - 1] == ' ' && line[n - 2] == ' ') return 1;
+    size_t bs = 0;
+    while (bs < n && line[n - 1 - bs] == 0x5C) bs++;
+    return (bs % 2) == 1;
 }
 
 int md_render_doc(const char *const *src_lines,
@@ -2428,7 +2431,11 @@ st_free(&st);
             }
             int hard_br = has_hard_break(x);
             size_t tlen = strlen(t);
-            while (tlen > 0 && t[tlen - 1] == ' ') tlen--;
+            if (hard_br && tlen > 0 && t[tlen - 1] == 0x5C) {
+                tlen--;
+            } else {
+                while (tlen > 0 && t[tlen - 1] == ' ') tlen--;
+            }
             if (para.len > 0) buf_putc(&para, ' ');
             if (tlen > 0) buf_put(&para, t, tlen);
             i++;
