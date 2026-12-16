@@ -835,13 +835,15 @@ static void paint_hover_link(const ViewEntry *ent, int line_no, int cur_col) {
     etc.Base.StartPos = sc;
     etc.Base.EndPos = ec;
     etc.Base.Color = is_remote ? 0xE0 : 0xA0;
-    etc.TrueColor.Fore.R = 0x00;
-    etc.TrueColor.Fore.G = 0x00;
-    etc.TrueColor.Fore.B = 0x00;
+    uint32_t hfg = is_remote ? g_md_hover_url_fg : g_md_hover_fg;
+    uint32_t hbg = is_remote ? g_md_hover_url_bg : g_md_hover_bg;
+    etc.TrueColor.Fore.R = (unsigned char)((hfg >> 16) & 0xFF);
+    etc.TrueColor.Fore.G = (unsigned char)((hfg >> 8) & 0xFF);
+    etc.TrueColor.Fore.B = (unsigned char)(hfg & 0xFF);
     etc.TrueColor.Fore.Flags = 1;
-    etc.TrueColor.Back.R = is_remote ? 0xFF : 0x00;
-    etc.TrueColor.Back.G = 0xFF;
-    etc.TrueColor.Back.B = 0x00;
+    etc.TrueColor.Back.R = (unsigned char)((hbg >> 16) & 0xFF);
+    etc.TrueColor.Back.G = (unsigned char)((hbg >> 8) & 0xFF);
+    etc.TrueColor.Back.B = (unsigned char)(hbg & 0xFF);
     etc.TrueColor.Back.Flags = 1;
     g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
 }

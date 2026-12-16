@@ -58,6 +58,11 @@ typedef enum MdTheme {
 extern unsigned char g_md_fg_rgb[16][3];
 extern unsigned char g_md_bg_rgb[16][3];
 
+extern uint32_t g_md_hover_fg;
+extern uint32_t g_md_hover_bg;
+extern uint32_t g_md_hover_url_fg;
+extern uint32_t g_md_hover_url_bg;
+
 MdLang md_detect_lang(void);
 MdTheme md_detect_theme(void);
 

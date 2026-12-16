@@ -1546,6 +1546,11 @@ static void paint_code_line(MdLine *ln, size_t raw_len, int lang) {
     if (ci < total) line_push_span(ln, ci, total - 1, c_body);
 }
 
+uint32_t g_md_hover_fg = 0x000000;
+uint32_t g_md_hover_bg = 0x00FF00;
+uint32_t g_md_hover_url_fg = 0x000000;
+uint32_t g_md_hover_url_bg = 0xFFFF00;
+
 unsigned char g_md_fg_rgb[16][3];
 unsigned char g_md_bg_rgb[16][3];
 
@@ -1586,6 +1591,10 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     memcpy(g_md_bg_rgb, DEF_BG_RGB, sizeof(g_md_bg_rgb));
     memset(g_key_has_fg, 0, sizeof(g_key_has_fg));
     memset(g_key_has_bg, 0, sizeof(g_key_has_bg));
+    g_md_hover_fg = 0x000000;
+    g_md_hover_bg = 0x00FF00;
+    g_md_hover_url_fg = 0x000000;
+    g_md_hover_url_bg = 0xFFFF00;
     g_code_body = 0x0B; g_code_str = 0x0A; g_code_cmt = 0x03;
     g_code_flag = 0x0E; g_code_kw  = 0x0F; g_code_var = 0x0D; g_code_op = 0x0C;
 
@@ -1654,6 +1663,16 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
             else if (strcasecmp(k, "done") == 0) fg_idx = &pal->done;
             else if (strcasecmp(k, "bg") == 0) memcpy(g_md_bg_rgb[pal->bg & 0x0F], c1, 3);
 
+            if (strcasecmp(k, "hover") == 0) {
+                g_md_hover_fg = rgb_pack3(c1);
+                if (has_c2) g_md_hover_bg = rgb_pack3(c2);
+                continue;
+            }
+            if (strcasecmp(k, "hover_url") == 0) {
+                g_md_hover_url_fg = rgb_pack3(c1);
+                if (has_c2) g_md_hover_url_bg = rgb_pack3(c2);
+                continue;
+            }
             int ck = CK_NONE;
             if (strcasecmp(k, "h1") == 0) ck = CK_H1;
             else if (strcasecmp(k, "h2") == 0) ck = CK_H2;

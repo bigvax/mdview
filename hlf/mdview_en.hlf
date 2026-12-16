@@ -50,4 +50,5 @@ with 24-bit TrueColor highlighting.
   #h1#–#h6#, #bg#, #code#, #th#, #pipe#, #frame#
   #strong#, #em#, #link#, #url#, #strike#, #dim#, #task#, #done#
   #code_body#, #code_str#, #code_cmt#, #code_flag#,
-  #code_kw#, #code_var#, #code_op#, #fg0#–#fg15#, #bg0#–#bg15#
+  #code_kw#, #code_var#, #code_op#, #hover#, #hover_url#,
+  #fg0#–#fg15#, #bg0#–#bg15#
