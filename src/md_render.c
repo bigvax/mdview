@@ -60,17 +60,15 @@ typedef struct Labels {
     const char *alert[5];
 } Labels;
 
-static const Labels LABELS[3] = {
+static const Labels LABELS[2] = {
     [MD_LANG_EN] = { "image", { "Note", "Tip", "Important", "Warning", "Caution" } },
     [MD_LANG_RU] = { "изображение", { "Примечание", "Совет", "Важно", "Предупреждение", "Осторожно" } },
-    [MD_LANG_PL] = { "obraz", { "Notatka", "Wskazówka", "Ważne", "Ostrzeżenie", "Uwaga!" } },
 };
 
 MdLang md_detect_lang(void) {
     const char *env = getenv("MDPREVIEW_LANG");
     if (env && *env) {
         if (strcasecmp(env, "ru") == 0) return MD_LANG_RU;
-        if (strcasecmp(env, "pl") == 0) return MD_LANG_PL;
         if (strcasecmp(env, "en") == 0) return MD_LANG_EN;
     }
     const char *loc = getenv("LC_ALL");
@@ -78,7 +76,6 @@ MdLang md_detect_lang(void) {
     if (!loc || !*loc) loc = getenv("LANG");
     if (loc) {
         if (strncasecmp(loc, "ru", 2) == 0) return MD_LANG_RU;
-        if (strncasecmp(loc, "pl", 2) == 0) return MD_LANG_PL;
     }
     return MD_LANG_EN;
 }

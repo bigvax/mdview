@@ -911,9 +911,7 @@ static int show_toc_menu(ViewEntry *ent, int cur_line, int top_line) {
     items[active_idx].Selected = 1;
 
     MdLang lang = md_detect_lang();
-    const wchar_t *hdr = (lang == MD_LANG_RU) ? L"Оглавление"
-                       : (lang == MD_LANG_PL) ? L"Spis treści"
-                       : L"Table of contents";
+    const wchar_t *hdr = (lang == MD_LANG_RU) ? L"Оглавление" : L"Table of contents";
     int picked = g_info.Menu(g_info.ModuleNumber, -1, -1, 0,
                              FMENU_WRAPMODE | FMENU_AUTOHIGHLIGHT,
                              hdr, NULL, L"Contents", NULL, NULL, items, (int)n);
@@ -940,14 +938,11 @@ SHAREDSYMBOL void WINAPI SetStartupInfoW(const struct PluginStartupInfo *info) {
 SHAREDSYMBOL void WINAPI GetPluginInfoW(struct PluginInfo *info) {
     static const wchar_t *const menu_en[] = { L"Markdown preview" };
     static const wchar_t *const menu_ru[] = { L"Просмотр Markdown" };
-    static const wchar_t *const menu_pl[] = { L"Podgląd Markdown" };
     MdLang lang = md_detect_lang();
     memset(info, 0, sizeof(*info));
     info->StructSize = sizeof(*info);
     info->Flags = PF_EDITOR;
-    info->PluginMenuStrings = (lang == MD_LANG_RU) ? menu_ru
-                            : (lang == MD_LANG_PL) ? menu_pl
-                            : menu_en;
+    info->PluginMenuStrings = (lang == MD_LANG_RU) ? menu_ru : menu_en;
     info->PluginMenuStringsNumber = 1;
     info->CommandPrefix = L"mdview";
 }
@@ -1005,9 +1000,7 @@ static void update_mdview_keybar(void) {
     static int inited = 0;
     if (!inited) {
         MdLang lang = md_detect_lang();
-        kb.Titles[5] = (lang == MD_LANG_RU) ? L"Оглавл"
-                     : (lang == MD_LANG_PL) ? L"Spis"
-                     : L"TOC";
+        kb.Titles[5] = (lang == MD_LANG_RU) ? L"Оглавл" : L"TOC";
         inited = 1;
     }
     g_info.EditorControl(ECTL_SETKEYBAR, &kb);

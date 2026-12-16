@@ -45,8 +45,7 @@ typedef struct MdDoc {
 
 typedef enum MdLang {
     MD_LANG_EN = 0,
-    MD_LANG_RU,
-    MD_LANG_PL
+    MD_LANG_RU
 } MdLang;
 
 typedef enum MdTheme {
