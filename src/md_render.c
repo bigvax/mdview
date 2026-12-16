@@ -1549,6 +1549,59 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     fclose(fp);
 }
 
+static int match_html_tag(const char *p, const char *name, size_t *after_out) {
+    if (*p != '<') return 0;
+    size_t nlen = strlen(name);
+    if (strncasecmp(p + 1, name, nlen) != 0) return 0;
+    char next = p[1 + nlen];
+    if (next != '>' && next != '/' && !isspace((unsigned char)next)) return 0;
+    const char *q = p + 1 + nlen;
+    char quote = 0;
+    while (*q) {
+        if (quote) {
+            if (*q == quote) quote = 0;
+        } else if (*q == 0x22 || *q == 0x27) {
+            quote = *q;
+        } else if (*q == '>') {
+            if (after_out) *after_out = (size_t)((q + 1) - p);
+            return 1;
+        }
+        q++;
+    }
+    return 0;
+}
+
+static int parse_ol_start(const char *tag, size_t tag_len) {
+    const char *q = tag;
+    const char *end = tag + tag_len;
+    while (q + 6 < end) {
+        if (isspace((unsigned char)*q) && strncasecmp(q + 1, "start", 5) == 0) {
+            const char *v = q + 6;
+            while (v < end && isspace((unsigned char)*v)) v++;
+            if (v < end && *v == '=') {
+                v++;
+                while (v < end && isspace((unsigned char)*v)) v++;
+                if (v < end && (*v == 0x22 || *v == 0x27)) v++;
+                char *ep = NULL;
+                long num = strtol(v, &ep, 10);
+                if (ep > v && num >= 0 && num < 100000) return (int)num;
+            }
+        }
+        q++;
+    }
+    return 1;
+}
+
+static size_t strip_closing_li(char *buf, size_t len) {
+    while (len > 0 && isspace((unsigned char)buf[len - 1])) len--;
+    if (len >= 5 && strncasecmp(buf + len - 5, "</li>", 5) == 0) {
+        len -= 5;
+        while (len > 0 && isspace((unsigned char)buf[len - 1])) len--;
+    }
+    buf[len] = 0;
+    return len;
+}
+
 int md_render_doc(const char *const *src_lines,
                   size_t src_count,
                   int width,
@@ -1572,6 +1625,9 @@ int md_render_doc(const char *const *src_lines,
     static const char *const ALERT_KEYS[5] = { "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION" };
 
     refs_collect(src_lines, src_count);
+    int html_list_depth = 0;
+    int html_list_ordered[16] = { 0 };
+    int html_list_num[16] = { 0 };
     size_t i = 0;
     while (i < src_count) {
         const char *l = src_lines[i];
@@ -1762,6 +1818,104 @@ st_free(&st);
                 continue;
             }
             buf_free(&tag);
+        }
+        {
+            size_t tag_len = 0;
+            if (match_html_tag(p, "ul", &tag_len)) {
+                if (html_list_depth < 16) {
+                    html_list_ordered[html_list_depth] = 0;
+                    html_list_num[html_list_depth] = 0;
+                    html_list_depth++;
+                }
+                const char *rest = p + tag_len;
+                while (*rest == ' ' || *rest == 0x09) rest++;
+                if (*rest == 0) {
+                    i++;
+                    continue;
+                }
+                p = rest;
+            } else if (match_html_tag(p, "ol", &tag_len)) {
+                if (html_list_depth < 16) {
+                    html_list_ordered[html_list_depth] = 1;
+                    html_list_num[html_list_depth] = parse_ol_start(p, tag_len);
+                    html_list_depth++;
+                }
+                const char *rest = p + tag_len;
+                while (*rest == ' ' || *rest == 0x09) rest++;
+                if (*rest == 0) {
+                    i++;
+                    continue;
+                }
+                p = rest;
+            } else if (match_html_tag(p, "/ul", &tag_len) ||
+                       match_html_tag(p, "/ol", &tag_len)) {
+                if (html_list_depth > 0) html_list_depth--;
+                i++;
+                continue;
+            }
+            if (match_html_tag(p, "li", &tag_len)) {
+                Buf item = { 0 };
+                buf_puts(&item, p + tag_len);
+                int closed = (strstr(p + tag_len, "</li>") != NULL ||
+                              strstr(p + tag_len, "</LI>") != NULL);
+                size_t j = i + 1;
+                while (!closed && j < src_count) {
+                    const char *nx = src_lines[j];
+                    while (*nx == ' ' || *nx == 0x09) nx++;
+                    size_t dummy = 0;
+                    if (match_html_tag(nx, "li", &dummy) ||
+                        match_html_tag(nx, "ul", &dummy) ||
+                        match_html_tag(nx, "ol", &dummy) ||
+                        match_html_tag(nx, "/ul", &dummy) ||
+                        match_html_tag(nx, "/ol", &dummy) ||
+                        match_html_tag(nx, "/li", &dummy)) {
+                        if (match_html_tag(nx, "/li", &dummy)) j++;
+                        break;
+                    }
+                    if (*nx) {
+                        if (item.len > 0) buf_putc(&item, ' ');
+                        buf_puts(&item, nx);
+                        if (strstr(nx, "</li>") != NULL || strstr(nx, "</LI>") != NULL) {
+                            closed = 1;
+                        }
+                    }
+                    j++;
+                }
+                if (item.data) {
+                    item.len = strip_closing_li(item.data, item.len);
+                }
+                int lvl = (html_list_depth > 0) ? (html_list_depth - 1) : ((int)(p - l) / 2);
+                int pad = lvl * 2;
+                if (pad > 24) pad = 24;
+                char first[48], cont[48];
+                memset(first, ' ', (size_t)pad);
+                int mlen = 2;
+                if (html_list_depth > 0 && html_list_ordered[lvl]) {
+                    int n = html_list_num[lvl]++;
+                    mlen = snprintf(first + pad, sizeof(first) - (size_t)pad, "%d. ", n);
+                    if (mlen < 0) mlen = 0;
+                    if (pad + mlen >= (int)sizeof(first)) mlen = (int)sizeof(first) - pad - 1;
+                } else {
+                    static const char *const BULLETS[3] = { "• ", "◦ ", "▪ " };
+                    const char *b = BULLETS[lvl % 3];
+                    snprintf(first + pad, sizeof(first) - (size_t)pad, "%s", b);
+                }
+                int cpad = pad + mlen;
+                if (cpad >= (int)sizeof(cont)) cpad = (int)sizeof(cont) - 1;
+                memset(cont, ' ', (size_t)cpad);
+                cont[cpad] = 0;
+                StyledText st = { 0 };
+                parse_inline(item.data ? item.data : "", item.len, ST_PLAIN, lbl, &st);
+                emit_wrapped_styled(out, &st, width, first, cont, ST_TASK, pal, 0, 0, 0, 0);
+                st_free(&st);
+                buf_free(&item);
+                i = j;
+                continue;
+            }
+            if (match_html_tag(p, "/li", &tag_len)) {
+                i++;
+                continue;
+            }
         }
         if (is_hr_line(l)) {
             Buf hr = { 0 };

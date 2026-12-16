@@ -110,9 +110,32 @@ static void test_independent_rgb_config(void) {
     rmdir(dir);
 }
 
+static void test_html_lists(void) {
+    static const char *const SRC[] = {
+        "<ul>",
+        "  <li>Alpha</li>",
+        "  <li>Beta",
+        "    continued</li>",
+        "  <ol start=\"5\">",
+        "    <li>Fifth</li>",
+        "    <li>Sixth</li>",
+        "  </ol>",
+        "</ul>",
+    };
+    MdDoc doc = { 0 };
+    assert(md_render_doc(SRC, sizeof(SRC) / sizeof(SRC[0]), 72,
+                         MD_LANG_EN, MD_THEME_BLUE, &doc) == 0);
+    assert(find_line_substr(&doc, "• Alpha") >= 0);
+    assert(find_line_substr(&doc, "• Beta continued") >= 0);
+    assert(find_line_substr(&doc, "5. Fifth") >= 0);
+    assert(find_line_substr(&doc, "6. Sixth") >= 0);
+    md_doc_free(&doc);
+}
+
 int main(void) {
     test_markdown_blocks_and_inline();
     test_independent_rgb_config();
+    test_html_lists();
     puts("mdview render tests: OK");
     return 0;
 }
