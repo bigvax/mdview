@@ -27,7 +27,11 @@ $(TARGET): check-sdk $(SRCS) $(HDRS) Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(FAR2L_INC) -I$(WINPORT_INC) -shared -o $@ $(SRCS) $(LDFLAGS) $(LDLIBS)
 
 release: $(TARGET) README.md LICENSE doc/README.md doc/CHANGELOG.md
-	tar -czf $(RELEASE_TAR) -C build mdview.far-plug-wide -C .. README.md LICENSE doc
+	rm -rf build/stage
+	mkdir -p build/stage/mdview/plug
+	cp $(TARGET) build/stage/mdview/plug/mdview.far-plug-wide
+	cp -r README.md LICENSE doc build/stage/mdview/
+	tar -czf $(RELEASE_TAR) -C build/stage mdview
 
 install: $(TARGET)
 	sudo mkdir -p $(INSTALL_DIR)
