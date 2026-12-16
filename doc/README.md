@@ -4,6 +4,8 @@
 
 История изменений ведётся в [CHANGELOG.md](CHANGELOG.md).
 
+![Общий вид mdview в far2l](ss.png)
+
 ## Архитектура
 
 Плагин состоит из двух независимых частей:
@@ -62,6 +64,8 @@ sudo tar -xzf mdview-1.7-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
 - **Блоки кода (```` ``` ```` / `~~~`):** подложка на ширину окна и подсветка строк, комментариев, флагов, переменных, операторов и ключевых слов для `bash` / `sh` / `zsh` / `shell` / `powershell` (`pwsh`), `php`, `json` / `jsonc`, `js` / `javascript` / `ts` / `typescript`, `python` (`py`), `c` / `cpp` (`h`, `hpp`, `cc`, `cxx`), `sql`, `ini` / `conf` / `toml` / `yaml` (`yml`).
 
 ## Конфигурация цветов (`mdview.conf`)
+
+![Превью 24-битных цветов #RRGGBB в mdview.conf](ss1.png)
 
 Файл читается из `$XDG_CONFIG_HOME/far2l/mdview.conf` или `~/.config/far2l/mdview.conf` при каждом открытии или обновлении (`R` / `F5`) документа без перезапуска `far2l`. Строки, начинающиеся с `#` или `;`, игнорируются.
 
