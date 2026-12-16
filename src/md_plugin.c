@@ -980,6 +980,34 @@ static void paint_hex_swatches(const ViewEntry *ent, int line_no) {
     }
 }
 
+static void paint_fold_banner_preview(const ViewEntry *ent, int line_no) {
+    if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return;
+    const char *line = ent->doc.lines[line_no].utf8;
+    if (!line || strstr(line, "▶ [СВЁРНУТО]") == NULL) return;
+    if (strstr(line, "[Space — развернуть]") == NULL &&
+        strstr(line, "[Space — unfold]") == NULL) {
+        return;
+    }
+    int tot = utf8_char_offset(line, line + strlen(line));
+    if (tot <= 0) return;
+    struct EditorTrueColor etc;
+    memset(&etc, 0, sizeof(etc));
+    etc.Base.StringNumber = line_no;
+    etc.Base.ColorItem = 0;
+    etc.Base.StartPos = 0;
+    etc.Base.EndPos = tot - 1;
+    etc.Base.Color = 0xE0;
+    etc.TrueColor.Fore.R = (unsigned char)((g_md_fold_fg >> 16) & 0xFF);
+    etc.TrueColor.Fore.G = (unsigned char)((g_md_fold_fg >> 8) & 0xFF);
+    etc.TrueColor.Fore.B = (unsigned char)(g_md_fold_fg & 0xFF);
+    etc.TrueColor.Fore.Flags = 1;
+    etc.TrueColor.Back.R = (unsigned char)((g_md_fold_bg >> 16) & 0xFF);
+    etc.TrueColor.Back.G = (unsigned char)((g_md_fold_bg >> 8) & 0xFF);
+    etc.TrueColor.Back.B = (unsigned char)(g_md_fold_bg & 0xFF);
+    etc.TrueColor.Back.Flags = 1;
+    g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
+}
+
 SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
     (void)param;
     if (!g_entries) return 0;
@@ -1067,7 +1095,7 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
             g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
         }
     }
-    for (int hln = first; hln <= last; hln++) paint_hex_swatches(ent, hln);
+    for (int hln = first; hln <= last; hln++) { paint_hex_swatches(ent, hln); paint_fold_banner_preview(ent, hln); }
     paint_hover_link(ent, ei.CurLine, ei.CurPos);
     return 0;
 }

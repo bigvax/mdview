@@ -62,6 +62,8 @@ extern uint32_t g_md_hover_fg;
 extern uint32_t g_md_hover_bg;
 extern uint32_t g_md_hover_url_fg;
 extern uint32_t g_md_hover_url_bg;
+extern uint32_t g_md_fold_fg;
+extern uint32_t g_md_fold_bg;
 
 void md_set_folded_blocks(const unsigned char *flags, size_t count);
 

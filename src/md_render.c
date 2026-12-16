@@ -1586,8 +1586,8 @@ static int parse_rgb_token(const char **pp, unsigned char out[3]) {
     return 1;
 }
 
-static uint32_t g_fold_fg = 0x000000;
-static uint32_t g_fold_bg = 0xD7AF00;
+uint32_t g_md_fold_fg = 0x000000;
+uint32_t g_md_fold_bg = 0xD7AF00;
 
 static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     memcpy(g_md_fg_rgb, DEF_FG_RGB, sizeof(g_md_fg_rgb));
@@ -1598,8 +1598,8 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     g_md_hover_bg = 0x00FF00;
     g_md_hover_url_fg = 0x000000;
     g_md_hover_url_bg = 0xFFFF00;
-    g_fold_fg = 0x000000;
-    g_fold_bg = 0xD7AF00;
+    g_md_fold_fg = 0x000000;
+    g_md_fold_bg = 0xD7AF00;
     g_code_body = 0x0B; g_code_str = 0x0A; g_code_cmt = 0x03;
     g_code_flag = 0x0E; g_code_kw  = 0x0F; g_code_var = 0x0D; g_code_op = 0x0C;
 
@@ -1669,8 +1669,8 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
             else if (strcasecmp(k, "bg") == 0) memcpy(g_md_bg_rgb[pal->bg & 0x0F], c1, 3);
 
             if (strcasecmp(k, "fold") == 0) {
-                g_fold_fg = rgb_pack3(c1);
-                if (has_c2) g_fold_bg = rgb_pack3(c2);
+                g_md_fold_fg = rgb_pack3(c1);
+                if (has_c2) g_md_fold_bg = rgb_pack3(c2);
                 continue;
             }
             if (strcasecmp(k, "hover") == 0) {
@@ -1914,6 +1914,11 @@ static void doc_add_code_block(MdDoc *doc, int start_line, int end_line, const B
     doc->code_blocks_len++;
 }
 
+static int has_hard_break(const char *line) {
+    size_t n = strlen(line);
+    return (n >= 2 && line[n - 1] == ' ' && line[n - 2] == ' ');
+}
+
 int md_render_doc(const char *const *src_lines,
                   size_t src_count,
                   int width,
@@ -2044,7 +2049,7 @@ int md_render_doc(const char *const *src_lines,
                 const char *hint = (lang == MD_LANG_RU)
                                        ? "[Space — развернуть] "
                                        : "[Space — unfold] ";
-                snprintf(summary, sizeof(summary), " ▸ [СВЁРНУТО] ```%s (%d %s)",
+                snprintf(summary, sizeof(summary), " ▶ [СВЁРНУТО] ```%s (%d %s)",
                          lang_tag, body_line_count, unit);
                 Buf padded = { 0 };
                 buf_puts(&padded, summary);
@@ -2057,7 +2062,7 @@ int md_render_doc(const char *const *src_lines,
                 if (fln) {
                     int tot = str_chars(fln->utf8, strlen(fln->utf8));
                     if (tot > 0) {
-                        line_push_span_rgb(fln, 0, tot - 1, 0xE0, g_fold_fg, g_fold_bg);
+                        line_push_span_rgb(fln, 0, tot - 1, 0xE0, g_md_fold_fg, g_md_fold_bg);
                     }
                 }
                 buf_free(&padded);
@@ -2421,9 +2426,20 @@ st_free(&st);
                  ((*t == '-' || *t == '*' || *t == '+') && t[1] == ' '))) {
                 break;
             }
+            int hard_br = has_hard_break(x);
+            size_t tlen = strlen(t);
+            while (tlen > 0 && t[tlen - 1] == ' ') tlen--;
             if (para.len > 0) buf_putc(&para, ' ');
-            buf_puts(&para, t);
+            if (tlen > 0) buf_put(&para, t, tlen);
             i++;
+            if (hard_br) {
+                StyledText st = { 0 };
+                parse_inline(para.data ? para.data : "", para.len, ST_PLAIN, lbl, &st);
+                emit_wrapped_styled(out, &st, width, "", "", ST_PLAIN, pal, 0, 0, 0, 0);
+                st_free(&st);
+                para.len = 0;
+                if (para.data) para.data[0] = 0;
+            }
         }
         StyledText st = { 0 };
         parse_inline(para.data ? para.data : "", para.len, ST_PLAIN, lbl, &st);
