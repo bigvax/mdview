@@ -20,41 +20,41 @@ $ #Просмотр Markdown (mdview)#
   ~R, F5~            Перечитать исходный файл под текущую ширину окна
 
  #Поддерживаемая разметка#
-  ### .. #############      Заголовки H1–H6 цветными полосами на ширину окна
-  #**жирный**#       Полужирный (#__жирный__#), #*курсив*# (#_курсив_#)
-  #`код`#            Строчный код и ~~#зачёркнутый#~~ текст
-  #- / * / 1.#       Маркированные, нумерованные списки и #[ ] / [x]#
-  #<ul> / <ol>#      Сырые HTML-списки (включая #start="N"# и #<li>#)
-  #> / >>#           Цитаты (в т. ч. вложенные) и уведомления GitHub:
-                   #[!NOTE]#, #[!TIP]#, #[!IMPORTANT]#,
-                   #[!WARNING]#, #[!CAUTION]#
-  #| a | b |#        Таблицы GFM с псевдографическими рамками
-  #[текст](url)#     Ссылки, сноски #[^id]#, #[текст][ref]#, #<https://>#
-  #![alt](url)#      Изображения и одно-/многострочные теги #<img>#
+  ## .. ############      Заголовки H1–H6 цветными полосами на ширину окна
+  **жирный**       Полужирный (__жирный__), *курсив* (_курсив_)
+  `код`            Строчный код и ~~зачёркнутый~~ текст
+  - / * / 1.       Маркированные, нумерованные списки и [ ] / [x]
+  <ul> / <ol>      Сырые HTML-списки (включая start="N" и <li>)
+  > / >>           Цитаты (в т. ч. вложенные) и уведомления GitHub:
+                   [!NOTE], [!TIP], [!IMPORTANT],
+                   [!WARNING], [!CAUTION]
+  | a | b |        Таблицы GFM с псевдографическими рамками
+  [текст](url)     Ссылки, сноски [^id], [текст][ref], <https://>
+  ![alt](url)      Изображения и одно-/многострочные теги <img>
 
  #Блоки кода (fenced)#
   ~Space~            Свернуть или развернуть блок под курсором
-                     (плашка #[СВЁРНУТО]# со счётчиком строк)
+                     (плашка [СВЁРНУТО] со счётчиком строк)
   ~Ctrl+Y~           Скопировать исходный текст блока в буфер
                      (работает и на свёрнутой плашке)
 
  #Подсветка языков#
-  #bash, sh, zsh, powershell, php, json, jsonc#
-  #js, ts, python, c, cpp, sql, ini, conf, toml#
-  #yaml, diff, patch, xml, html, svg#
+  bash, sh, zsh, powershell, php, json, jsonc
+  js, ts, python, c, cpp, sql, ini, conf, toml
+  yaml, diff, patch, xml, html, svg
 
  #Настройка цветов#
-  Файл #~~/.config/far2l/mdview.conf#
-  (или #$XDG_CONFIG_HOME/far2l/mdview.conf#)
+  Файл ~~/.config/far2l/mdview.conf
+  (или $XDG_CONFIG_HOME/far2l/mdview.conf)
   перечитывается при открытии и обновлении (R/F5).
 
  #Формат#
-  #ключ = ##RRGGBB [##RRGGBB_фона]#
-  #ключ = 0xBF#  (консольный байт: фон/текст)
+  ключ = ##RRGGBB [##RRGGBB_фона]
+  ключ = 0xBF  (консольный байт: фон/текст)
 
  #Ключи#
-  #h1#–#h6#, #bg#, #code#, #th#, #pipe#, #frame#
-  #strong#, #em#, #link#, #url#, #strike#, #dim#, #task#, #done#
-  #code_body#, #code_str#, #code_cmt#, #code_flag#,
-  #code_kw#, #code_var#, #code_op#, #hover#, #hover_url#,
-  #fg0#–#fg15#, #bg0#–#bg15#
+  h1–h6, bg, code, th, pipe, frame
+  strong, em, link, url, strike, dim, task, done
+  code_body, code_str, code_cmt, code_flag,
+  code_kw, code_var, code_op, hover, hover_url,
+  fg0–fg15, bg0–bg15

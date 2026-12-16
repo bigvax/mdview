@@ -20,41 +20,41 @@ with 24-bit TrueColor highlighting.
   ~R, F5~            Reload source file for the current window width
 
  #Supported markup#
-  ### .. #############      Full-width H1–H6 heading bands
-  #**bold**#         Bold (#__bold__#), #*italic*# (#_italic_#)
-  #`code`#           Inline code and ~~#strikethrough#~~
-  #- / * / 1.#       Bullet, ordered lists and task items #[ ] / [x]#
-  #<ul> / <ol>#      Raw HTML lists (including #start="N"# and #<li>#)
-  #> / >>#           Blockquotes (incl. nested) and GitHub alerts:
-                   #[!NOTE]#, #[!TIP]#, #[!IMPORTANT]#,
-                   #[!WARNING]#, #[!CAUTION]#
-  #| a | b |#        GFM tables with box-drawing borders
-  #[text](url)#      Links, footnotes #[^id]#, #[text][ref]#, #<https://>#
-  #![alt](url)#      Images and single-/multiline #<img># tags
+  ## .. ############      Full-width H1–H6 heading bands
+  **bold**         Bold (__bold__), *italic* (_italic_)
+  `code`           Inline code and ~~strikethrough~~
+  - / * / 1.       Bullet, ordered lists and task items [ ] / [x]
+  <ul> / <ol>      Raw HTML lists (including start="N" and <li>)
+  > / >>           Blockquotes (incl. nested) and GitHub alerts:
+                   [!NOTE], [!TIP], [!IMPORTANT],
+                   [!WARNING], [!CAUTION]
+  | a | b |        GFM tables with box-drawing borders
+  [text](url)      Links, footnotes [^id], [text][ref], <https://>
+  ![alt](url)      Images and single-/multiline <img> tags
 
  #Fenced code blocks#
   ~Space~            Fold or unfold block under cursor
-                     (#[СВЁРНУТО]# banner with line counter)
+                     ([СВЁРНУТО] banner with line counter)
   ~Ctrl+Y~           Copy raw block text to clipboard
                      (works on folded banners too)
 
  #Syntax highlighting#
-  #bash, sh, zsh, powershell, php, json, jsonc#
-  #js, ts, python, c, cpp, sql, ini, conf, toml#
-  #yaml, diff, patch, xml, html, svg#
+  bash, sh, zsh, powershell, php, json, jsonc
+  js, ts, python, c, cpp, sql, ini, conf, toml
+  yaml, diff, patch, xml, html, svg
 
  #Color configuration#
-  File #~~/.config/far2l/mdview.conf#
-  (or #$XDG_CONFIG_HOME/far2l/mdview.conf#)
+  File ~~/.config/far2l/mdview.conf
+  (or $XDG_CONFIG_HOME/far2l/mdview.conf)
   is reloaded on every open and reload (R/F5).
 
  #Format#
-  #key = ##RRGGBB [##RRGGBB_bg]#
-  #key = 0xBF#  (console byte: bg/fg)
+  key = ##RRGGBB [##RRGGBB_bg]
+  key = 0xBF  (console byte: bg/fg)
 
  #Keys#
-  #h1#–#h6#, #bg#, #code#, #th#, #pipe#, #frame#
-  #strong#, #em#, #link#, #url#, #strike#, #dim#, #task#, #done#
-  #code_body#, #code_str#, #code_cmt#, #code_flag#,
-  #code_kw#, #code_var#, #code_op#, #hover#, #hover_url#,
-  #fg0#–#fg15#, #bg0#–#bg15#
+  h1–h6, bg, code, th, pipe, frame
+  strong, em, link, url, strike, dim, task, done
+  code_body, code_str, code_cmt, code_flag,
+  code_kw, code_var, code_op, hover, hover_url,
+  fg0–fg15, bg0–bg15
