@@ -64,7 +64,9 @@ extern uint32_t g_md_hover_url_fg;
 extern uint32_t g_md_hover_url_bg;
 extern uint32_t g_md_fold_fg;
 extern uint32_t g_md_fold_bg;
+extern int g_md_right_margin;
 
+void md_reload_config(void);
 void md_set_folded_blocks(const unsigned char *flags, size_t count);
 
 MdLang md_detect_lang(void);

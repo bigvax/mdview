@@ -16,7 +16,7 @@ $ #Просмотр Markdown (mdview)#
   ~F6~               Оглавление документа (заголовки H1–H6)
   ~Alt+Up / Down~    Предыдущий / следующий заголовок H1–H6
   ~F7~               Стандартный поиск редактора far2l
-  ~Enter, Ctrl+]~    Локальная .md-ссылка, #якорь или внешний URL
+  ~Enter, Ctrl+]~    Ссылка (.md, #якорь, файл в Viewer или URL)
   ~Backspace~        Возврат назад с восстановлением строки прокрутки
   ~R, F5~            Перечитать исходный файл под текущую ширину окна
 
@@ -34,7 +34,7 @@ $ #Просмотр Markdown (mdview)#
   ![alt](url)      Изображения и одно-/многострочные теги <img>
 
  #Блоки кода (fenced)#
-  ~Space~            Свернуть или развернуть блок под курсором
+  ~Space~            Свернуть/развернуть блок кода, YAML или таблицу
                      (плашка [СВЁРНУТО] со счётчиком строк)
   ~Shift+Space~      Свернуть или развернуть все блоки разом
   ~Ctrl+Y~           Скопировать исходный текст блока в буфер
@@ -58,5 +58,5 @@ $ #Просмотр Markdown (mdview)#
   h1–h6, bg, code, th, pipe, frame
   strong, em, link, url, strike, dim, task, done
   code_body, code_str, code_cmt, code_flag,
-  code_kw, code_var, code_op, hover, hover_url, fold, fold_auto, tab_size,
+  code_kw, code_var, code_op, hover, hover_url, fold, fold_auto, tab_size, right_margin,
   fg0–fg15, bg0–bg15

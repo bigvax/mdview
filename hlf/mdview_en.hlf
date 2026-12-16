@@ -16,7 +16,7 @@ with 24-bit TrueColor highlighting.
   ~F6~               Document table of contents (H1–H6 headings)
   ~Alt+Up / Down~    Previous / next H1–H6 heading
   ~F7~               Standard far2l editor search
-  ~Enter, Ctrl+]~    Follow local .md link, #anchor or external URL
+  ~Enter, Ctrl+]~    Link (.md, #anchor, local file in Viewer, URL)
   ~Backspace~        Go back and restore cursor/scroll position
   ~R, F5~            Reload source file for the current window width
 
@@ -34,7 +34,7 @@ with 24-bit TrueColor highlighting.
   ![alt](url)      Images and single-/multiline <img> tags
 
  #Fenced code blocks#
-  ~Space~            Fold or unfold block under cursor
+  ~Space~            Fold/unfold code block, YAML or GFM table
                      ([СВЁРНУТО] banner with line counter)
   ~Shift+Space~      Fold or unfold all blocks at once
   ~Ctrl+Y~           Copy raw block text to clipboard

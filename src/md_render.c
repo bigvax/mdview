@@ -1589,6 +1589,7 @@ static int parse_rgb_token(const char **pp, unsigned char out[3]) {
 uint32_t g_md_fold_fg = 0x000000;
 uint32_t g_md_fold_bg = 0xD7AF00;
 static int g_tab_size = 4;
+int g_md_right_margin = 7;
 static int g_fold_auto = 0;
 
 static void apply_color_config(Palette *pal, uint8_t heads[6]) {
@@ -1636,6 +1637,22 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
                 char *ep = NULL;
                 long fv = strtol(vs, &ep, 10);
                 if (ep > vs && fv >= 0 && fv <= 10000) g_fold_auto = (int)fv;
+                continue;
+            }
+            if ((size_t)(ks - kb) == 12 && strncasecmp(kb, "right_margin", 12) == 0) {
+                const char *vs = eq + 1;
+                while (*vs == ' ' || *vs == 0x09) vs++;
+                char *ep = NULL;
+                long rv = strtol(vs, &ep, 10);
+                if (ep > vs && rv >= 0 && rv <= 500) g_md_right_margin = (int)rv;
+                continue;
+            }
+            if ((size_t)(ks - kb) == 8 && strncasecmp(kb, "tab_size", 8) == 0) {
+                const char *vs = eq + 1;
+                while (*vs == ' ' || *vs == 0x09) vs++;
+                char *ep = NULL;
+                long tv = strtol(vs, &ep, 10);
+                if (ep > vs && tv >= 1 && tv <= 16) g_tab_size = (int)tv;
                 continue;
             }
         }
@@ -1690,18 +1707,6 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
                 if (has_c2) g_md_fold_bg = rgb_pack3(c2);
                 continue;
             }
-            {
-            size_t kl = strlen(k);
-            while (kl > 0 && (k[kl - 1] == ' ' || k[kl - 1] == 0x09)) kl--;
-            const char *val = eq + 1;
-            while (*val == ' ' || *val == 0x09) val++;
-            if (kl == 8 && strncasecmp(k, "tab_size", 8) == 0) {
-                char *ep = NULL;
-                long tv = strtol(val, &ep, 10);
-                if (ep > val && tv >= 1 && tv <= 16) g_tab_size = (int)tv;
-                continue;
-            }
-        }
         if (strcasecmp(k, "hover") == 0) {
                 g_md_hover_fg = rgb_pack3(c1);
                 if (has_c2) g_md_hover_bg = rgb_pack3(c2);
@@ -1919,6 +1924,12 @@ static void doc_add_anchor(MdDoc *doc, const char *utf8, size_t len, int level, 
 static const unsigned char *g_fold_flags = NULL;
 static size_t g_fold_count = 0;
 
+void md_reload_config(void) {
+    Palette dummy = PALETTES[MD_THEME_BLUE];
+    uint8_t heads[6] = { 0x3F, 0x2F, 0x6F, 0x4F, 0x8F, 0x5F };
+    apply_color_config(&dummy, heads);
+}
+
 void md_set_folded_blocks(const unsigned char *flags, size_t count) {
     g_fold_flags = flags;
     g_fold_count = count;
@@ -1985,7 +1996,7 @@ int md_render_doc(const char *const *src_lines,
                   MdTheme theme,
                   MdDoc *out) {
     memset(out, 0, sizeof(*out));
-    if (width < 40) width = 40;
+    if (width < 20) width = 20;
     static const uint8_t DEF_HEADS[3][6] = {
         [MD_THEME_BLUE]  = { 0x3F, 0x2F, 0x6F, 0x4F, 0x8F, 0x5F },
         [MD_THEME_BLACK] = { 0x3F, 0x2F, 0x6F, 0x4F, 0x8F, 0x5F },
@@ -2214,7 +2225,43 @@ int md_render_doc(const char *const *src_lines,
                     if (*t != '|') break;
                     j++;
                 }
-                render_table(out, src_lines, i, j - 1, width, lbl, pal);
+                size_t tbl_idx = fence_idx++;
+                int tbl_rows = (int)(j - i);
+                int cb_start = (int)out->lines_len;
+                Buf cb_raw = { 0 };
+                for (size_t tr = i; tr < j; tr++) {
+                    if (cb_raw.len > 0) buf_putc(&cb_raw, 0x0A);
+                    buf_puts(&cb_raw, src_lines[tr]);
+                }
+                if (is_block_folded_lines(tbl_idx, tbl_rows)) {
+                    char summary[160];
+                    const char *unit = (lang == MD_LANG_RU) ? "строк" : "lines";
+                    const char *hint = (lang == MD_LANG_RU)
+                                           ? "[Space — развернуть] "
+                                           : "[Space — unfold] ";
+                    snprintf(summary, sizeof(summary), " ▶ [СВЁРНУТО] table (%d %s)",
+                             tbl_rows, unit);
+                    Buf padded = { 0 };
+                    buf_puts(&padded, summary);
+                    int sw = str_dwidth(summary, strlen(summary));
+                    int hw = str_dwidth(hint, strlen(hint));
+                    while (sw + hw < width) { buf_putc(&padded, ' '); sw++; }
+                    if (sw + hw <= width) buf_puts(&padded, hint);
+                    else while (sw < width) { buf_putc(&padded, ' '); sw++; }
+                    MdLine *fln = doc_add_line(out, padded.data ? padded.data : "", padded.len);
+                    if (fln) {
+                        int tot = str_chars(fln->utf8, strlen(fln->utf8));
+                        if (tot > 0) {
+                            line_push_span_rgb(fln, 0, tot - 1, 0xE0, g_md_fold_fg, g_md_fold_bg);
+                        }
+                    }
+                    buf_free(&padded);
+                } else {
+                    render_table(out, src_lines, i, j - 1, width, lbl, pal);
+                }
+                int cb_end = (out->lines_len > 0) ? (int)(out->lines_len - 1) : cb_start;
+                doc_add_code_block(out, cb_start, cb_end, &cb_raw);
+                buf_free(&cb_raw);
                 i = j;
                 continue;
             }
