@@ -18,6 +18,14 @@
 
 ## Сборка и установка
 
+### Установка из готового архива
+
+```bash
+sudo tar -xzf mdview-1.4-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
+```
+
+После распаковки перезапустите `far2l`.
+
 Требуются компилятор C (`gnu11`) и дерево исходников `far2l` (`far2l/far2sdk` и `WinPort`).
 
 ```bash
