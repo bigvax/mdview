@@ -49,3 +49,29 @@ test: src/md_render.c src/md_render.h tests/test_render.c
 	mkdir -p build
 	$(CC) -std=gnu11 -Wall -Wextra -Wformat=2 -g -fsanitize=address,undefined -Isrc -o build/test_render src/md_render.c tests/test_render.c
 	./build/test_render
+
+deb: build/mdview.far-plug-wide
+	@rm -rf build/deb/mdview_$(VERSION)_amd64 build/mdview_$(VERSION)_amd64.deb
+	@mkdir -p build/deb/mdview_$(VERSION)_amd64/DEBIAN \
+	  build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/plug \
+	  build/deb/mdview_$(VERSION)_amd64/usr/share/doc/mdview \
+	  build/deb/mdview_$(VERSION)_amd64/etc/skel/.config/far2l
+	@install -m 0755 build/mdview.far-plug-wide build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/plug/
+	@install -m 0644 hlf/*.hlf build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/
+	@install -m 0644 hlf/*.hlf build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/plug/
+	@install -m 0644 mdview.conf build/deb/mdview_$(VERSION)_amd64/etc/skel/.config/far2l/
+	@install -m 0644 README.md LICENSE mdview.conf doc/* build/deb/mdview_$(VERSION)_amd64/usr/share/doc/mdview/
+	@printf '%s\n' \
+	  'Package: mdview' \
+	  'Version: $(VERSION)' \
+	  'Section: utils' \
+	  'Priority: optional' \
+	  'Architecture: amd64' \
+	  'Depends: far2l, libc6' \
+	  'Maintainer: bigvax <bigvax@https://github.com>' \
+	  'Homepage: https://github.com' \
+	  'Description: Markdown preview plugin for far2l with 24-bit TrueColor' \
+	  ' Renders Markdown files, GFM tables, YAML frontmatter, syntax-highlighted' \
+	  ' fenced code blocks, anchors, TOC (F6), folding (Space), and HLF help (F1).' \
+	  > build/deb/mdview_$(VERSION)_amd64/DEBIAN/control
+	@dpkg-deb --build --root-owner-group build/deb/mdview_$(VERSION)_amd64 build/mdview_$(VERSION)_amd64.deb

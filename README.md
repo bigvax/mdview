@@ -32,6 +32,8 @@ make install
 ### Установка из готового архива
 
 ```bash
+sudo apt install ./mdview_2.0_amd64.deb
+# либо из архива:
 sudo tar -xzf mdview-2.0-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
 ```
 
