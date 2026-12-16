@@ -37,7 +37,7 @@ make clean                       # удаление каталога build/
 ### Установка из готового архива
 
 ```bash
-sudo tar -xzf mdview-1.6-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
+sudo tar -xzf mdview-1.7-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
 ```
 
 После распаковки перезапустите `far2l`.

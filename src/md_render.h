@@ -26,12 +26,20 @@ typedef struct MdAnchor {
     int line;
 } MdAnchor;
 
+typedef struct MdCodeBlock {
+    int start_line;
+    int end_line;
+    char *text;
+} MdCodeBlock;
+
 typedef struct MdDoc {
     MdLine *lines;
     size_t lines_len;
     size_t lines_cap;
     MdAnchor *anchors;
     size_t anchors_len;
+    MdCodeBlock *code_blocks;
+    size_t code_blocks_len;
     unsigned char *painted;
 } MdDoc;
 

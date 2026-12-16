@@ -9,6 +9,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <fcntl.h>
 #include <wchar.h>
 
 typedef struct ViewEntry {
@@ -361,6 +363,162 @@ static void set_pending_target(const char *src_path, const char *anchor, int lin
     free(canon);
 }
 
+static int is_remote_scheme(const char *u) {
+    return (strncasecmp(u, "https://", 8) == 0) ||
+           (strncasecmp(u, "http://", 7) == 0) ||
+           (strncasecmp(u, "mailto:", 7) == 0);
+}
+
+static void launch_xdg_open(const char *url) {
+    if (!url || !url[0] || !is_remote_scheme(url)) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        pid_t grand = fork();
+        if (grand == 0) {
+            int dn = open("/dev/null", O_RDWR);
+            if (dn >= 0) {
+                dup2(dn, STDIN_FILENO);
+                dup2(dn, STDOUT_FILENO);
+                dup2(dn, STDERR_FILENO);
+                if (dn > 2) close(dn);
+            }
+            char *const argv[] = { "xdg-open", (char *)url, NULL };
+            execvp("xdg-open", argv);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+    }
+}
+
+static int open_external_url_on_line(const ViewEntry *ent, int line_no, int cur_col) {
+    if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return 0;
+    const char *line = ent->doc.lines[line_no].utf8;
+    if (!line) return 0;
+
+    char chosen[1024] = { 0 };
+    const char *q = line;
+    while (*q) {
+        if (is_remote_scheme(q)) {
+            const char *start = q;
+            while (*q && !isspace((unsigned char)*q) &&
+                   *q != ')' && *q != '>' && *q != ']' &&
+                   *q != 0x22 && *q != 0x27) {
+                q++;
+            }
+            size_t len = (size_t)(q - start);
+            while (len > 0 && (start[len - 1] == '.' || start[len - 1] == ',' ||
+                               start[len - 1] == ';' || start[len - 1] == ':')) {
+                len--;
+            }
+            if (len > 7 && len < sizeof(chosen)) {
+                int sc = (int)(start - line);
+                int ec = sc + (int)len;
+                if (cur_col >= sc && cur_col <= ec) {
+                    memcpy(chosen, start, len);
+                    chosen[len] = 0;
+                    break;
+                }
+                if (chosen[0] == 0) {
+                    memcpy(chosen, start, len);
+                    chosen[len] = 0;
+                }
+            }
+            continue;
+        }
+        q++;
+    }
+    if (chosen[0] == 0) return 0;
+    launch_xdg_open(chosen);
+    return 1;
+}
+
+static int copy_code_block_at_line(const ViewEntry *ent, int line_no) {
+    if (!ent || !g_info.FSF || !g_info.FSF->CopyToClipboard) return 0;
+    for (size_t i = 0; i < ent->doc.code_blocks_len; i++) {
+        const MdCodeBlock *cb = &ent->doc.code_blocks[i];
+        if (line_no >= cb->start_line && line_no <= cb->end_line) {
+            wchar_t *wtxt = utf8_to_wchar_dup(cb->text ? cb->text : "");
+            if (!wtxt) return 0;
+            g_info.FSF->CopyToClipboard(wtxt);
+            free(wtxt);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int utf8_char_offset(const char *s, const char *pos) {
+    int col = 0;
+    for (const char *q = s; q < pos && *q; q++) {
+        if (((unsigned char)*q & 0xC0) != 0x80) col++;
+    }
+    return col;
+}
+
+static int is_bare_delim(unsigned char c) {
+    return isspace(c) || c == 0x22 || c == 0x27 || c == '`' ||
+           c == '(' || c == ')' || c == '[' || c == ']' ||
+           c == '<' || c == '>';
+}
+
+static int find_bare_md_token(const char *line, int cur_col,
+                              char *file_out, size_t file_sz,
+                              char *frag_out, size_t frag_sz,
+                              int *sc_out, int *ec_out) {
+    const char *q = line;
+    int first_ok = 0;
+    while (*q) {
+        while (*q && (is_bare_delim((unsigned char)*q) ||
+                      *q == '.' || *q == ',' || *q == ';' ||
+                      *q == ':' || *q == '!' || *q == '?')) {
+            q++;
+        }
+        if (!*q) break;
+        const char *st = q;
+        while (*q && !is_bare_delim((unsigned char)*q)) q++;
+        const char *en = q;
+        while (en > st && (en[-1] == '.' || en[-1] == ',' || en[-1] == ';' ||
+                           en[-1] == ':' || en[-1] == '!' || en[-1] == '?')) {
+            en--;
+        }
+        size_t len = (size_t)(en - st);
+        if (len > 3 && len < PATH_MAX) {
+            char raw[PATH_MAX];
+            memcpy(raw, st, len);
+            raw[len] = 0;
+            char frag[256] = { 0 };
+            char *hash = strchr(raw, '#');
+            if (hash) {
+                snprintf(frag, sizeof(frag), "%s", hash + 1);
+                *hash = 0;
+            }
+            if (!is_remote_scheme(raw) && strstr(raw, "://") == NULL && has_md_ext(raw)) {
+                int sc = utf8_char_offset(line, st);
+                int ec = utf8_char_offset(line, en) - 1;
+                if (cur_col >= sc && cur_col <= ec) {
+                    snprintf(file_out, file_sz, "%s", raw);
+                    snprintf(frag_out, frag_sz, "%s", frag);
+                    if (sc_out) *sc_out = sc;
+                    if (ec_out) *ec_out = ec;
+                    return 1;
+                }
+                if (!first_ok) {
+                    snprintf(file_out, file_sz, "%s", raw);
+                    snprintf(frag_out, frag_sz, "%s", frag);
+                    if (sc_out) *sc_out = sc;
+                    if (ec_out) *ec_out = ec;
+                    first_ok = 2;
+                }
+            }
+        }
+    }
+    return first_ok;
+}
+
 static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col, int top_line) {
     if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return 0;
     const char *line = ent->doc.lines[line_no].utf8;
@@ -387,9 +545,12 @@ static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col, int to
                             (strncasecmp(raw, "mailto:", 7) == 0);
             int valid = !is_remote && ((raw[0] == 0 && frag[0] != 0) || has_md_ext(raw));
             if (valid) {
-                int sc = (int)(scan - line);
-                int ec = (int)(close - line);
-                if (cur_col >= sc && cur_col <= ec) {
+                int prev_ec = 0;
+                for (const char *bp = scan; bp > line; bp--) {
+                    if (bp[-1] == ')') { prev_ec = utf8_char_offset(line, bp); break; }
+                }
+                int ec = utf8_char_offset(line, close);
+                if (cur_col >= prev_ec && cur_col <= ec) {
                     strcpy(chosen_file, raw);
                     strcpy(chosen_frag, frag);
                     break;
@@ -402,7 +563,12 @@ static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col, int to
         }
         scan = close + 1;
     }
-    if (chosen_file[0] == 0 && chosen_frag[0] == 0) return 0;
+    if (chosen_file[0] == 0 && chosen_frag[0] == 0) {
+        if (!find_bare_md_token(line, cur_col, chosen_file, sizeof(chosen_file),
+                                chosen_frag, sizeof(chosen_frag), NULL, NULL)) {
+            return 0;
+        }
+    }
 
     if (chosen_file[0] == 0) {
         int dst = find_doc_anchor_line(&ent->doc, chosen_frag);
@@ -423,6 +589,16 @@ static int follow_local_md_link(ViewEntry *ent, int line_no, int cur_col, int to
     char *canon_target = canonical_path_dup(target);
     const char *open_p = canon_target ? canon_target : target;
     struct stat st;
+    if ((stat(open_p, &st) != 0 || !S_ISREG(st.st_mode)) && chosen_file[0] != '/') {
+        free(canon_target);
+        canon_target = NULL;
+        const char *bdir = (ent->base_dir && ent->base_dir[0]) ? ent->base_dir : ".";
+        int pn = snprintf(target, sizeof(target), "%s/../%s", bdir, chosen_file);
+        if (pn > 0 && (size_t)pn < sizeof(target)) {
+            canon_target = canonical_path_dup(target);
+            open_p = canon_target ? canon_target : target;
+        }
+    }
     if (stat(open_p, &st) != 0 || !S_ISREG(st.st_mode)) {
         free(canon_target);
         return 0;
@@ -563,6 +739,171 @@ static void update_mdview_keybar(void) {
     g_info.EditorControl(ECTL_SETKEYBAR, &kb);
 }
 
+static int find_hover_link_range(const ViewEntry *ent, int line_no, int cur_col,
+                                 int *start_out, int *end_out, int *is_remote_out) {
+    if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return 0;
+    const char *line = ent->doc.lines[line_no].utf8;
+    if (!line) return 0;
+
+    const char *scan = line;
+    while ((scan = strchr(scan, '(')) != NULL) {
+        const char *close = strchr(scan + 1, ')');
+        if (!close) break;
+        size_t len = (size_t)(close - (scan + 1));
+        if (len > 0 && len < PATH_MAX) {
+            char raw[PATH_MAX];
+            memcpy(raw, scan + 1, len);
+            raw[len] = 0;
+            int remote = is_remote_scheme(raw);
+            char frag[256] = { 0 };
+            char *hash = strchr(raw, '#');
+            if (hash) {
+                snprintf(frag, sizeof(frag), "%s", hash + 1);
+                *hash = 0;
+            }
+            int local = !remote && ((raw[0] == 0 && frag[0] != 0) || has_md_ext(raw));
+            if (local || remote) {
+                int sc = 0;
+                for (const char *bp = scan; bp > line; bp--) {
+                    if (bp[-1] == ')') {
+                        sc = utf8_char_offset(line, bp);
+                        break;
+                    }
+                }
+                while (line[sc] && (line[sc] == ' ' || (unsigned char)line[sc] == 0xC2)) sc++;
+                int ec = utf8_char_offset(line, close);
+                if (cur_col >= sc && cur_col <= ec) {
+                    *start_out = sc;
+                    *end_out = ec;
+                    *is_remote_out = remote;
+                    return 1;
+                }
+            }
+        }
+        scan = close + 1;
+    }
+
+    {
+        char bf[PATH_MAX], bfr[256];
+        int bsc = 0, bec = 0;
+        if (find_bare_md_token(line, cur_col, bf, sizeof(bf),
+                               bfr, sizeof(bfr), &bsc, &bec) == 1) {
+            *start_out = bsc;
+            *end_out = bec;
+            *is_remote_out = 0;
+            return 1;
+        }
+    }
+    const char *q = line;
+    while (*q) {
+        if (is_remote_scheme(q)) {
+            const char *st = q;
+            while (*q && !isspace((unsigned char)*q) &&
+                   *q != ')' && *q != '>' && *q != ']' &&
+                   *q != 0x22 && *q != 0x27) {
+                q++;
+            }
+            size_t len = (size_t)(q - st);
+            while (len > 0 && (st[len - 1] == '.' || st[len - 1] == ',' ||
+                               st[len - 1] == ';' || st[len - 1] == ':')) {
+                len--;
+            }
+            if (len > 7) {
+                int sc = utf8_char_offset(line, st);
+                int ec = utf8_char_offset(line, st + len) - 1;
+                if (cur_col >= sc && cur_col <= ec) {
+                    *start_out = sc;
+                    *end_out = ec;
+                    *is_remote_out = 1;
+                    return 1;
+                }
+            }
+            continue;
+        }
+        q++;
+    }
+    return 0;
+}
+
+static void paint_hover_link(const ViewEntry *ent, int line_no, int cur_col) {
+    int sc = 0, ec = 0, is_remote = 0;
+    if (!find_hover_link_range(ent, line_no, cur_col, &sc, &ec, &is_remote)) return;
+    struct EditorTrueColor etc;
+    memset(&etc, 0, sizeof(etc));
+    etc.Base.StringNumber = line_no;
+    etc.Base.ColorItem = 0;
+    etc.Base.StartPos = sc;
+    etc.Base.EndPos = ec;
+    etc.Base.Color = is_remote ? 0xE0 : 0xA0;
+    etc.TrueColor.Fore.R = 0x00;
+    etc.TrueColor.Fore.G = 0x00;
+    etc.TrueColor.Fore.B = 0x00;
+    etc.TrueColor.Fore.Flags = 1;
+    etc.TrueColor.Back.R = is_remote ? 0xFF : 0x00;
+    etc.TrueColor.Back.G = 0xFF;
+    etc.TrueColor.Back.B = 0x00;
+    etc.TrueColor.Back.Flags = 1;
+    g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
+}
+
+static void paint_hex_swatches(const ViewEntry *ent, int line_no) {
+    if (!ent || line_no < 0 || (size_t)line_no >= ent->doc.lines_len) return;
+    const char *line = ent->doc.lines[line_no].utf8;
+    if (!line) return;
+
+    const char *q = line;
+    while ((q = strchr(q, '#')) != NULL) {
+        if (q > line && isxdigit((unsigned char)q[-1])) {
+            q++;
+            continue;
+        }
+        int ok = 1;
+        for (int i = 1; i <= 6; i++) {
+            if (!isxdigit((unsigned char)q[i])) {
+                ok = 0;
+                break;
+            }
+        }
+        if (!ok || isxdigit((unsigned char)q[7])) {
+            q++;
+            continue;
+        }
+        char hex[7];
+        memcpy(hex, q + 1, 6);
+        hex[6] = 0;
+        unsigned long rgb = strtoul(hex, NULL, 16);
+        unsigned char r = (unsigned char)((rgb >> 16) & 0xFF);
+        unsigned char g = (unsigned char)((rgb >> 8) & 0xFF);
+        unsigned char b = (unsigned char)(rgb & 0xFF);
+        int luma = 299 * (int)r + 587 * (int)g + 114 * (int)b;
+        unsigned char fg = (luma >= 128000) ? 0x00 : 0xFF;
+        if (luma < 24000) {
+            if (r < 0x26) r = 0x26;
+            if (g < 0x26) g = 0x26;
+            if (b < 0x26) b = 0x26;
+        }
+
+        int sc = utf8_char_offset(line, q);
+        struct EditorTrueColor etc;
+        memset(&etc, 0, sizeof(etc));
+        etc.Base.StringNumber = line_no;
+        etc.Base.ColorItem = 0;
+        etc.Base.StartPos = sc;
+        etc.Base.EndPos = sc + 6;
+        etc.Base.Color = (luma >= 128000) ? 0xF0 : 0x0F;
+        etc.TrueColor.Fore.R = fg;
+        etc.TrueColor.Fore.G = fg;
+        etc.TrueColor.Fore.B = fg;
+        etc.TrueColor.Fore.Flags = 1;
+        etc.TrueColor.Back.R = r;
+        etc.TrueColor.Back.G = g;
+        etc.TrueColor.Back.B = b;
+        etc.TrueColor.Back.Flags = 1;
+        g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
+        q += 7;
+    }
+}
+
 SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
     (void)param;
     if (!g_entries) return 0;
@@ -638,6 +979,8 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int event, void *param) {
             g_info.EditorControl(ECTL_ADDTRUECOLOR, &etc);
         }
     }
+    for (int hln = first; hln <= last; hln++) paint_hex_swatches(ent, hln);
+    paint_hover_link(ent, ei.CurLine, ei.CurPos);
     return 0;
 }
 
@@ -663,6 +1006,16 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
                     free(src);
                     return 1;
                 }
+            }
+        }
+    }
+    if (ke->wVirtualKeyCode == 'Y' && ctrl && !alt && !shift) {
+        struct EditorInfo ei;
+        memset(&ei, 0, sizeof(ei));
+        if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
+            ViewEntry *ent = find_by_id(ei.EditorID);
+            if (ent && copy_code_block_at_line(ent, ei.CurLine)) {
+                return 1;
             }
         }
     }
@@ -714,7 +1067,8 @@ SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *rec) {
         memset(&ei, 0, sizeof(ei));
         if (g_info.EditorControl(ECTL_GETINFO, &ei)) {
             ViewEntry *ent = find_by_id(ei.EditorID);
-            if (ent && follow_local_md_link(ent, ei.CurLine, ei.CurPos, ei.TopScreenLine)) {
+            if (ent && (follow_local_md_link(ent, ei.CurLine, ei.CurPos, ei.TopScreenLine) ||
+                        open_external_url_on_line(ent, ei.CurLine, ei.CurPos))) {
                 return 1;
             }
         }

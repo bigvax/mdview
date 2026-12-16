@@ -1858,6 +1858,21 @@ static void doc_add_anchor(MdDoc *doc, const char *utf8, size_t len, int level, 
     doc->anchors_len++;
 }
 
+static void doc_add_code_block(MdDoc *doc, int start_line, int end_line, const Buf *raw) {
+    if (!doc || !raw) return;
+    MdCodeBlock *np = realloc(doc->code_blocks, (doc->code_blocks_len + 1) * sizeof(*np));
+    if (!np) return;
+    doc->code_blocks = np;
+    char *txt = malloc(raw->len + 1);
+    if (!txt) return;
+    if (raw->len > 0 && raw->data) memcpy(txt, raw->data, raw->len);
+    txt[raw->len] = 0;
+    doc->code_blocks[doc->code_blocks_len].start_line = start_line;
+    doc->code_blocks[doc->code_blocks_len].end_line = end_line;
+    doc->code_blocks[doc->code_blocks_len].text = txt;
+    doc->code_blocks_len++;
+}
+
 int md_render_doc(const char *const *src_lines,
                   size_t src_count,
                   int width,
@@ -1909,6 +1924,8 @@ int md_render_doc(const char *const *src_lines,
             const char *fp = l;
             while (*fp == ' ') fp++;
             int code_lang = detect_fence_lang(fp + flen, strlen(fp + flen));
+            int cb_start = (int)out->lines_len;
+            Buf cb_raw = { 0 };
             Buf hb = { 0 };
             buf_puts(&hb, l);
             int hw = str_dwidth(hb.data ? hb.data : "", hb.len);
@@ -1953,8 +1970,15 @@ int md_render_doc(const char *const *src_lines,
                     }
                 }
                 buf_free(&cb);
+                if (!is_end) {
+                    if (cb_raw.len > 0) buf_putc(&cb_raw, 0x0A);
+                    if (raw_len > 0) buf_puts(&cb_raw, x);
+                }
                 if (is_end) break;
             }
+            int cb_end = (out->lines_len > 0) ? (int)(out->lines_len - 1) : cb_start;
+            doc_add_code_block(out, cb_start, cb_end, &cb_raw);
+            buf_free(&cb_raw);
             continue;
         }
         const char *p = l;
@@ -2364,6 +2388,8 @@ void md_doc_free(MdDoc *doc) {
         free(doc->anchors[i].title);
     }
     free(doc->anchors);
+    for (size_t i = 0; i < doc->code_blocks_len; i++) free(doc->code_blocks[i].text);
+    free(doc->code_blocks);
     free(doc->lines);
     free(doc->painted);
     memset(doc, 0, sizeof(*doc));

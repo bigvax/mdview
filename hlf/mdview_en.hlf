@@ -15,7 +15,8 @@ with 24-bit TrueColor highlighting.
   ~F1~               This help topic
   ~F6~               Document table of contents (H1–H6 headings)
   ~F7~               Standard far2l editor search
-  ~Enter, Ctrl+]~    Follow a local .md link or #anchor
+  ~Enter, Ctrl+]~    Follow local .md link, #anchor or external URL
+  ~Ctrl+Y~           Copy fenced code block to clipboard
   ~Backspace~        Go back and restore cursor/scroll position
   ~R, F5~            Reload source file for the current window width
 
