@@ -1,3 +1,5 @@
 build/
 *.bak
 01
+*.deb
+*.tar.gz
