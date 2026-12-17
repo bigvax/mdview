@@ -46,7 +46,7 @@ $ #Просмотр Markdown (mdview)#
   yaml, diff, patch, xml, html, svg
 
  #Настройка цветов#
-  Файл ~~/.config/far2l/mdview.conf
+  Файл ~~/.config/far2l/plugins/mdview/mdview.conf (или ~/.config/far2l/mdview.conf)
   (или $XDG_CONFIG_HOME/far2l/mdview.conf)
   перечитывается при открытии и обновлении (R/F5).
 

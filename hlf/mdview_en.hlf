@@ -46,7 +46,7 @@ with 24-bit TrueColor highlighting.
   yaml, diff, patch, xml, html, svg
 
  #Color configuration#
-  File ~~/.config/far2l/mdview.conf
+  File ~~/.config/far2l/plugins/mdview/mdview.conf (or ~/.config/far2l/mdview.conf)
   (or $XDG_CONFIG_HOME/far2l/mdview.conf)
   is reloaded on every open and reload (R/F5).
 

@@ -39,9 +39,9 @@ make clean                       # удаление каталога build/
 ### Установка из готового архива
 
 ```bash
-sudo apt install ./mdview_2.0_amd64.deb
+sudo apt install ./mdview_2.1_amd64.deb
 # либо из архива:
-sudo tar -xzf mdview-2.0-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
+sudo tar -xzf mdview-2.1-linux-x86_64.tar.gz -C /usr/lib/far2l/Plugins
 ```
 
 После распаковки перезапустите `far2l`.
@@ -80,7 +80,7 @@ echo "Ctrl+Y — скопировать исходный текст в буфе�
 
 ![Превью 24-битных цветов #RRGGBB в mdview.conf](ss1.png)
 
-Файл читается из `$XDG_CONFIG_HOME/far2l/mdview.conf` или `~/.config/far2l/mdview.conf` при каждом открытии или обновлении (`R` / `F5`) документа без перезапуска `far2l`. Строки, начинающиеся с `#` или `;`, игнорируются.
+Файл читается из `$XDG_CONFIG_HOME/far2l/mdview.conf` или `~/.config/far2l/plugins/mdview/mdview.conf` (резервный путь — `~/.config/far2l/mdview.conf`) при каждом открытии или обновлении (`R` / `F5`) документа без перезапуска `far2l`. Строки, начинающиеся с `#` или `;`, игнорируются.
 
 Поддерживаются 24-битные значения `#RRGGBB` (один цвет текста или пара `текст фон`), а также шестнадцатеричные консольные байты `0xBF` (`B` — фон `0..F`, `F` — текст `0..F`):
 

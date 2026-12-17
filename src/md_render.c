@@ -1603,19 +1603,26 @@ static void apply_color_config(Palette *pal, uint8_t heads[6]) {
     g_code_body = 0x0B; g_code_str = 0x0A; g_code_cmt = 0x03;
     g_code_flag = 0x0E; g_code_kw  = 0x0F; g_code_var = 0x0D; g_code_op = 0x0C;
 
-    char path[1024];
     const char *xdg = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
+    char cands[2][1024];
+    size_t ncand = 0;
     if (xdg && *xdg) {
-        int n = snprintf(path, sizeof(path), "%s/far2l/mdview.conf", xdg);
-        if (n < 0 || (size_t)n >= sizeof(path)) return;
+        int n = snprintf(cands[ncand], sizeof(cands[0]), "%s/far2l/plugins/mdview/mdview.conf", xdg);
+        if (n > 0 && (size_t)n < sizeof(cands[0])) ncand++;
+        n = snprintf(cands[ncand], sizeof(cands[0]), "%s/far2l/mdview.conf", xdg);
+        if (n > 0 && (size_t)n < sizeof(cands[0])) ncand++;
     } else if (home && *home) {
-        int n = snprintf(path, sizeof(path), "%s/.config/far2l/mdview.conf", home);
-        if (n < 0 || (size_t)n >= sizeof(path)) return;
-    } else {
-        return;
+        int n = snprintf(cands[ncand], sizeof(cands[0]), "%s/.config/far2l/plugins/mdview/mdview.conf", home);
+        if (n > 0 && (size_t)n < sizeof(cands[0])) ncand++;
+        n = snprintf(cands[ncand], sizeof(cands[0]), "%s/.config/far2l/mdview.conf", home);
+        if (n > 0 && (size_t)n < sizeof(cands[0])) ncand++;
     }
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = NULL;
+    for (size_t ci = 0; ci < ncand; ci++) {
+        fp = fopen(cands[ci], "rb");
+        if (fp) break;
+    }
     if (!fp) return;
     char line[256];
     while (fgets(line, sizeof(line), fp)) {
@@ -2141,7 +2148,9 @@ int md_render_doc(const char *const *src_lines,
             buf_free(&hb);
             i++;
             while (i < src_count) {
-                const char *x = src_lines[i++];
+                const char *orig_x = src_lines[i++];
+                char *exp_x = expand_code_tabs(orig_x, g_tab_size);
+                const char *x = exp_x ? exp_x : orig_x;
                 size_t raw_len = strlen(x);
                 char endch = 0;
                 int elen = fence_len(x, &endch);
@@ -2163,8 +2172,9 @@ int md_render_doc(const char *const *src_lines,
                 if (!is_end) {
                     body_line_count++;
                     if (cb_raw.len > 0) buf_putc(&cb_raw, 0x0A);
-                    if (raw_len > 0) buf_puts(&cb_raw, x);
+                    if (orig_x[0] != '\0') buf_puts(&cb_raw, orig_x);
                 }
+                free(exp_x);
                 if (is_end) break;
             }
             int raw_lines = 0;

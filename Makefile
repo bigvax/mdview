@@ -5,7 +5,7 @@ WINPORT_INC ?= $(firstword $(wildcard $(FAR2L_ROOT)/WinPort $(FAR2L_ROOT)))
 CFLAGS ?= -O2
 CFLAGS += -std=gnu11 -Wall -Wextra -Wformat=2 -fPIC
 
-VERSION := 2.0
+VERSION := 2.1
 TARGET := build/mdview.far-plug-wide
 RELEASE_TAR := build/mdview-$(VERSION)-linux-x86_64.tar.gz
 SRCS := src/md_render.c src/md_plugin.c
@@ -55,11 +55,11 @@ deb: build/mdview.far-plug-wide
 	@mkdir -p build/deb/mdview_$(VERSION)_amd64/DEBIAN \
 	  build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/plug \
 	  build/deb/mdview_$(VERSION)_amd64/usr/share/doc/mdview \
-	  build/deb/mdview_$(VERSION)_amd64/etc/skel/.config/far2l
+	  build/deb/mdview_$(VERSION)_amd64/etc/skel/.config/far2l/plugins/mdview
 	@install -m 0755 build/mdview.far-plug-wide build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/plug/
 	@install -m 0644 hlf/*.hlf build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/
 	@install -m 0644 hlf/*.hlf build/deb/mdview_$(VERSION)_amd64/usr/lib/far2l/Plugins/mdview/plug/
-	@install -m 0644 mdview.conf build/deb/mdview_$(VERSION)_amd64/etc/skel/.config/far2l/
+	@install -m 0644 mdview.conf build/deb/mdview_$(VERSION)_amd64/etc/skel/.config/far2l/plugins/mdview/
 	@install -m 0644 README.md LICENSE mdview.conf doc/* build/deb/mdview_$(VERSION)_amd64/usr/share/doc/mdview/
 	@printf '%s\n' \
 	  'Package: mdview' \
